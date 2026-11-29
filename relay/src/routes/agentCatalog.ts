@@ -17,9 +17,11 @@ export interface AgentCatalogEntry {
   readonly bin: string;
   readonly installed: boolean;
   readonly version: string | null;
-  /** `null` when nothing was measured: the CLI isn't installed, or it only
-   * reports auth from inside a session. A probe that failed or timed out
-   * is `false` — "go check your login" is the useful answer there. */
+  /** `null` when nothing was measured: the CLI isn't installed, it only
+   * reports auth from inside a session, or the probe failed or timed out.
+   * `false` is a measured answer and nothing else: a client blocks sending
+   * on it, so a probe that couldn't answer (a CLI that crashed, a machine
+   * too busy to reply in time) must never read as a lost login. */
   readonly loggedIn: boolean | null;
   /** Who and what plan the CLI says is signed in, when it names either
    * (`AuthStatus.account`/`plan`); `null` otherwise. */
@@ -47,7 +49,7 @@ export type AuthOutcome =
  * the shape the endpoint answers with. */
 export function catalogEntry(def: AgentRuntimeDef, detection: AgentDetection, auth: AuthOutcome | undefined): AgentCatalogEntry {
   const bin = basename(def.identity.bin);
-  const loggedIn = !detection.installed || auth === undefined || auth.kind === "unprobable" ? null : auth.kind === "status" ? auth.loggedIn : false;
+  const loggedIn = detection.installed && auth?.kind === "status" ? auth.loggedIn : null;
   return {
     id: def.identity.id,
     bin,

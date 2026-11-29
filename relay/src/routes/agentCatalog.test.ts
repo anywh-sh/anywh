@@ -42,10 +42,21 @@ test("catalogEntry: a missing agent has no version and no login state, but keeps
   assert.equal(entry.installUrl, "https://developers.openai.com/codex/cli");
 });
 
-test("catalogEntry: a failed probe reads as logged out, an unprobable one as unknown", () => {
+test("catalogEntry: a probe that couldn't answer is unknown, never a lost login", () => {
+  // `false` makes a client block sending, so only a measured answer may say
+  // it: a CLI that crashed or a probe that timed out on a busy machine is
+  // "couldn't check", the same as an agent that can't be probed at all.
   const installed = detection(codexRuntimeDef, true, "codex-cli 0.154.0");
-  assert.equal(catalogEntry(codexRuntimeDef, installed, { kind: "failed" }).loggedIn, false);
+  assert.equal(catalogEntry(codexRuntimeDef, installed, { kind: "failed" }).loggedIn, null);
   assert.equal(catalogEntry(codexRuntimeDef, installed, { kind: "unprobable" }).loggedIn, null);
+  assert.equal(catalogEntry(codexRuntimeDef, installed, { kind: "status", loggedIn: false }).loggedIn, false);
+});
+
+test("catalogEntry: a failed probe carries no account or plan", () => {
+  const installed = detection(claudeRuntimeDef, true, "2.1.323 (Claude Code)");
+  const entry = catalogEntry(claudeRuntimeDef, installed, { kind: "failed" });
+  assert.equal(entry.account, null);
+  assert.equal(entry.plan, null);
 });
 
 test("catalogEntry: a version line with nothing version-shaped is null, and a def without links answers null", () => {
