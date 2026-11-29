@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthNotProbableError, probeRuntimeAuth } from "./runtimeAuth.js";
@@ -95,8 +95,39 @@ test("probeRuntimeAuth: the def's stripped credentials never reach the child", a
 test("probeRuntimeAuth: homeOverride becomes the child's $HOME — the whole point of validating one", async () => {
   const bin = fakeCli('printf "%s" "$HOME"');
   const def = defWith(bin, { kind: "cli-probe", args: [], parse: ({ stdout }) => ({ loggedIn: true, account: stdout }) });
+  // A home that doesn't exist, on purpose: a profile is probed before its
+  // home is created, and the probe has to run, not fail to start.
   const status = await probeRuntimeAuth(def, "/tmp/some-profile-home");
   assert.equal(status.account, "/tmp/some-profile-home");
+});
+
+test("probeRuntimeAuth: a relay whose own directory was removed still gets an answer from the CLI", async () => {
+  // The state a relay launched from a worktree is in once the worktree is
+  // deleted. Real agent CLIs exit with nothing on stdout when started from a
+  // directory that no longer exists (`claude`, `codex` and `kimi` were all
+  // measured doing it), and that silence read as a lost login on every
+  // profile at once. `pwd -P` fails the same way here.
+  const bin = fakeCli('dir=$(pwd -P 2>/dev/null) || exit 1; printf "%s" "$dir"');
+  const def = defWith(bin, {
+    kind: "cli-probe",
+    args: [],
+    parse: ({ stdout }) => {
+      if (!stdout) throw new Error("the CLI printed nothing");
+      return { loggedIn: true, account: stdout };
+    },
+  });
+  const doomed = mkdtempSync(join(tmpdir(), "anywh-auth-doomed-"));
+  const before = process.cwd();
+  process.chdir(doomed);
+  rmSync(doomed, { recursive: true });
+  try {
+    // Under the real $HOME and under a profile's own: the child starts in the
+    // temp directory either way, which exists whatever became of the relay's.
+    assert.deepEqual(await probeRuntimeAuth(def, undefined), { loggedIn: true, account: realpathSync(tmpdir()) });
+    assert.deepEqual(await probeRuntimeAuth(def, "/tmp/some-profile-home"), { loggedIn: true, account: realpathSync(tmpdir()) });
+  } finally {
+    process.chdir(before);
+  }
 });
 
 test("probeRuntimeAuth: a parse that throws rejects — an unreadable reply is not a logged-out account", async () => {

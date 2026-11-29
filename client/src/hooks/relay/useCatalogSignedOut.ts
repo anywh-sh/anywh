@@ -3,8 +3,9 @@ import { fetchAgentsCatalog, type AgentsCatalog } from "@/lib/install/agentsCata
 import type { Profile } from "@/lib/profiles/profiles";
 
 /** Pure: whether the relay's agent list says `agentId` has no login. An
- * agent it doesn't list, or whose login it couldn't read (`null`, an older
- * relay), says nothing: no banner for a login that may well be there. */
+ * agent it doesn't list, or whose login it couldn't read (`null`: an older
+ * relay, or a check that failed or timed out), says nothing: no banner for a
+ * login that may well be there. */
 export function catalogSaysSignedOut(catalog: AgentsCatalog, agentId: string): boolean {
   return catalog.agents.some((agent) => agent.id === agentId && agent.loggedIn === false);
 }

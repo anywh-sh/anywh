@@ -3,7 +3,7 @@
 // child actually gets. `bin` is always the fake — nothing here may reach the
 // real CLI, whose probe would be a real turn on a real subscription.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, beforeEach, test } from "node:test";
@@ -74,6 +74,8 @@ test("a subscription login is checked, then probed in an empty dir without bille
   }
   assert.equal(probe?.cwd, cwd);
   assert.deepEqual(readdirSync(cwd), [], "the probe's cwd stays empty");
+  // Not the relay's own directory: the CLI prints nothing when started from one that was removed.
+  assert.equal(authCheck?.cwd, realpathSync(tmpdir()), "the login check starts in the temp directory");
 });
 
 test("signed out: the auth check runs, the probe never does", async () => {

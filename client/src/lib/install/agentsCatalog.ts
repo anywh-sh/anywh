@@ -20,7 +20,9 @@ export interface AgentInfo {
   bin: string;
   installed: boolean;
   version: string | null;
-  /** `null` = not installed, or the agent has no login the relay can probe. */
+  /** `null` = not installed, the agent has no login the relay can probe, or
+   * the probe couldn't answer (a failed or timed-out check). Only `false` is
+   * a measured "no login". */
   loggedIn: boolean | null;
   /** Who and on which plan, as the CLI names them; `null` when signed out,
    * when it names neither, or from a relay older than the fields. */
