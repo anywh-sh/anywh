@@ -22,6 +22,7 @@
 // button's `force`) belongs to the scheduler. This file only knows how.
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { sessionsRoot } from "../../agentHost/paths.js";
 import { buildChildEnv } from "../../host/childEnv.js";
@@ -269,7 +270,10 @@ export function defaultClaudeUsageProbeDeps(options: ClaudeUsageSpawnOptions = {
   const cwd = options.cwd ?? defaultClaudeUsageProbeCwd();
   return {
     readAuthStatus: async (homeOverride) => {
-      const output = await spawnCollect(bin, ["auth", "status", "--json"], homeOverride, undefined, AUTH_STATUS_TIMEOUT_MS);
+      // Not the relay's own cwd: the CLI prints nothing when started from a
+      // directory that was removed (see `probeRuntimeAuth`), and that reads
+      // as "couldn't check".
+      const output = await spawnCollect(bin, ["auth", "status", "--json"], homeOverride, tmpdir(), AUTH_STATUS_TIMEOUT_MS);
       return parseClaudeUsageAuth(output.stdout);
     },
     runProbe: (homeOverride, args) => {

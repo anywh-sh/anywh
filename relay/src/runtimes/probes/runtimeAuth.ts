@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import { buildChildEnv, type ChildTarget } from "../../host/childEnv.js";
 import { EXTRA_PATH_DIRS, resolveRuntimeBin } from "../executables.js";
 import type { AgentRuntimeDef, AuthStatus } from "../types.js";
@@ -29,6 +30,15 @@ export class AuthNotProbableError extends Error {
  * reporting `loggedIn: true` via API key — the false positive this check
  * exists to prevent — and the `PATH` patch is what finds the binary at all
  * under a service manager's minimal `PATH`.
+ *
+ * The cwd is the temp directory, never the relay's own and never the
+ * account's home. Every agent CLI refuses to start from a directory that no
+ * longer exists, with an empty stdout, and a relay launched from a checkout
+ * or worktree that was removed since is exactly in that state; that silence
+ * used to read as a lost login on every profile at once, while the turns
+ * (which run in their own directory) kept working. The home is no
+ * alternative: a profile is probed before it is created, when its home
+ * isn't there yet.
  */
 export function probeRuntimeAuth(def: AgentRuntimeDef, homeOverride: ChildTarget): Promise<AuthStatus> {
   const { auth } = def;
@@ -43,6 +53,7 @@ export function probeRuntimeAuth(def: AgentRuntimeDef, homeOverride: ChildTarget
       for (const name of def.identity.env.strip) delete env[name];
     };
     const child = spawn(resolveRuntimeBin(def.identity), auth.args, {
+      cwd: tmpdir(),
       env: buildChildEnv(homeOverride, EXTRA_PATH_DIRS, stripCredentials, def.identity.env.set),
     });
     let stdout = "";
