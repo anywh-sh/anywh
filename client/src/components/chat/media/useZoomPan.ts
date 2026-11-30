@@ -51,9 +51,10 @@ export interface ZoomPan {
     onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
     onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
     onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => void;
   };
-  /** The picture loaded (its own pixels) or went away. */
-  setImage: (size: Size | null) => void;
+  /** The file's picture loaded: its own pixels. */
+  setImage: (fileKey: string, size: Size | null) => void;
   /** The picture's own pixels, once it loaded. */
   image: Size | null;
   /** Where the picture is drawn, once both it and the stage are measured. */
@@ -103,14 +104,28 @@ export function useZoomPan({ fileKey, enabled, onSwipe }: { fileKey: string; ena
   useEffect(() => {
     if (keyRef.current === fileKey) return;
     keyRef.current = fileKey;
-    live.current.image = null;
     live.current.view = null;
   }, [fileKey]);
+  // Back on a file whose size is still known, gestures work before (or
+  // without) another load.
+  useEffect(() => {
+    live.current.image = image;
+  }, [image]);
 
   const pointers = useRef(new Map<number, Point>());
   const drag = useRef<Drag | null>(null);
   const pinch = useRef<Pinch | null>(null);
   const lastTap = useRef<{ at: number; point: Point } | null>(null);
+
+  // A new stage is a new file or a reopened viewer: it opens fitted, not
+  // at a zoom left from the last time this file was shown. The picture's
+  // size stays: it is the same file's (and its load may already be in).
+  const stageRef = useCallback((element: HTMLDivElement | null): void => {
+    setStage(element);
+    if (!element) return;
+    live.current.view = null;
+    setZoomed({ fileKey: "", view: null });
+  }, []);
 
   /** The view as drawn now, or null before anything is measured. */
   const shown = useCallback((): ZoomView | null => {
@@ -126,11 +141,11 @@ export function useZoomPan({ fileKey, enabled, onSwipe }: { fileKey: string; ena
     setZoomed({ fileKey: keyRef.current, view: settled });
   }, []);
 
-  const setImage = useCallback((size: Size | null): void => {
+  const setImage = useCallback((key: string, size: Size | null): void => {
     live.current.image = size;
     live.current.view = null;
-    setLoaded({ fileKey: keyRef.current, size });
-    setZoomed({ fileKey: keyRef.current, view: null });
+    setLoaded({ fileKey: key, size });
+    setZoomed({ fileKey: key, view: null });
   }, []);
 
   const zoomAround = useCallback(
@@ -353,12 +368,14 @@ export function useZoomPan({ fileKey, enabled, onSwipe }: { fileKey: string; ena
   const shownView = stageSize && image ? (view ? clampView(view, image, stageSize) : fitView(image, stageSize)) : null;
 
   return {
-    stageRef: setStage,
+    stageRef,
     stageHandlers: {
       onPointerDown,
       onPointerMove,
       onPointerUp: (event) => onPointerEnd(event, false),
       onPointerCancel: (event) => onPointerEnd(event, true),
+      // The window losing the pointer mid-drag (alt-tab) sends no pointerup.
+      onLostPointerCapture: (event) => onPointerEnd(event, true),
     },
     setImage,
     image,

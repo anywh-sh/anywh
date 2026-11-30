@@ -52,7 +52,7 @@ describe("media viewer stories", () => {
     render(<Image />);
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: copy.actualSize }));
-    expect(within(dialog).getByRole("button", { name: copy.fitToScreen })).toHaveAttribute("aria-pressed", "true");
+    expect(within(dialog).getByRole("button", { name: copy.fitToScreen })).not.toHaveAttribute("aria-pressed");
   });
 
   it("Image copies the picture itself, as a PNG", async () => {

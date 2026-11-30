@@ -271,7 +271,7 @@ function ZoomControls({ zoom, onEscape }: { zoom: ZoomPan; onEscape: () => void 
           <ZoomOut className="size-3.5" />
         </HeaderAction>
       )}
-      <HeaderAction label={zoom.fitted ? copy.actualSize : copy.fitToScreen} pressed={!zoom.fitted} onClick={zoom.toggle} onEscape={onEscape} wide>
+      <HeaderAction label={zoom.fitted ? copy.actualSize : copy.fitToScreen} onClick={zoom.toggle} onEscape={onEscape} wide>
         <span className="min-w-[4ch] font-mono text-[11px] tabular-nums">{percent}%</span>
       </HeaderAction>
       {steps && (
@@ -363,20 +363,22 @@ function MediaStage({ item, source, step, zoom, onSwipe, onFailed }: MediaStageP
         // Laid out at its zoomed size rather than scaled by a transform: the
         // browser resamples from the file at every level, so text stays
         // sharp, and the tiles' hairline (which gives a light capture an
-        // edge on a light theme) stays one pixel.
-        className={cn("absolute top-0 left-0 max-w-none border border-border", !(view && image) && "invisible")}
+        // edge on a light theme) stays one pixel — drawn outside the size
+        // (`box-content`, shifted back by its width), so 100% is the file's
+        // own pixels and not two fewer.
+        className={cn("absolute top-0 left-0 box-content max-w-none border border-border", !(view && image) && "invisible")}
         style={
           view && image
             ? {
                 width: view.scale * image.width,
                 height: view.scale * image.height,
-                transform: `translate(${view.x}px, ${view.y}px)`,
+                transform: `translate(${view.x - 1}px, ${view.y - 1}px)`,
                 // Past 2× the pixels themselves are what is being read.
                 imageRendering: view.scale > 2 ? "pixelated" : undefined,
               }
             : undefined
         }
-        onLoad={(event) => zoom.setImage({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+        onLoad={(event) => zoom.setImage(item.path, { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => setFailed(true)}
       />
     );
