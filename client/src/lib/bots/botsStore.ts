@@ -10,7 +10,10 @@ const byProfile = new Map<string, readonly BotSummary[]>();
 const listeners = new Set<() => void>();
 const EMPTY: readonly BotSummary[] = [];
 
+let version = 0;
+
 function notify(): void {
+  version += 1;
   for (const listener of listeners) listener();
 }
 
@@ -66,6 +69,12 @@ export function subscribeBots(listener: () => void): () => void {
 
 export function useBots(profileId: string): readonly BotSummary[] {
   return useSyncExternalStore(subscribeBots, () => getBots(profileId));
+}
+
+/** Changes whenever any profile's list does: what a reader that combines
+ * several profiles' lists keys its memo on. */
+export function useBotsVersion(): number {
+  return useSyncExternalStore(subscribeBots, () => version);
 }
 
 /** Test seam: forget everything. */

@@ -35,6 +35,8 @@ import { AgentModelEffortButton } from "@/components/chat/AgentModelEffortButton
 import { ContextUsageButton } from "@/components/chat/ContextUsageButton";
 import { CompactBoundaryToast } from "@/components/chat/CompactBoundaryToast";
 import { SlashCommandMenu } from "@/components/chat/SlashCommandMenu";
+import { MentionMenu } from "@/components/chat/MentionMenu";
+import { extractMention, filterMentionTargets, mentionToken, type BotMention, type MentionTarget } from "@/lib/composer/mentions";
 import { HARD_BREAK_ANCHOR, serializeEditorContent, trimComposerText } from "@/lib/composer/composerLinks";
 import { attachmentName } from "@/lib/composer/attachmentName";
 import { ATTACHMENT_ACCEPT, attachmentKindFor } from "@/lib/composer/attachmentTypes";
@@ -50,7 +52,12 @@ import type { Profile } from "@/lib/profiles/profiles";
 export interface ComposerProps {
   /** Also threaded to `AgentModelEffortButton`'s own `getHostInfo` fetch. */
   profile: Profile;
-  onSend: (text: string, images: PendingAttachment[]) => void;
+  /** `mention` is set when the message hands a task to a bot (`@` menu): the
+   * text is then only what the person said to it, the `@name` already cut out. */
+  onSend: (text: string, images: PendingAttachment[], mention?: BotMention) => void;
+  /** The bots `@` offers. Absent or empty: `@` is only text (a bot's own
+   * conversation, a room's agents, a screen with no bots). */
+  mentionTargets?: readonly MentionTarget[];
   disabled?: boolean;
   /** Why nothing can be sent right now (the agent has no login on this
    * profile), shown on the send button. The text can still be typed — and
@@ -484,6 +491,123 @@ function createSlashCommandExtension(
   });
 }
 
+/** Colors the `@bot` the person picked from the menu while it is still in the
+ * text — the same plain-text decoration the recognized `/command` gets. */
+function mentionDecorationPlugin(pickedRef: MutableRefObject<BotMention | null>) {
+  return new Plugin({
+    key: new PluginKey("mentionDecoration"),
+    props: {
+      decorations(state) {
+        const picked = pickedRef.current;
+        if (!picked) return DecorationSet.empty;
+        const token = mentionToken(picked);
+        const decorations: Decoration[] = [];
+        state.doc.descendants((node, pos) => {
+          if (!node.isText || !node.text || decorations.length > 0) return;
+          const at = node.text.indexOf(token);
+          if (at >= 0) decorations.push(Decoration.inline(pos + at, pos + at + token.length, { class: "composer-mention" }));
+        });
+        return decorations.length > 0 ? DecorationSet.create(state.doc, decorations) : DecorationSet.empty;
+      },
+    },
+  });
+}
+
+/**
+ * `@` at the start of a word opens the bots of every profile: picking one
+ * leaves its `@name` in the text (colored while it stays whole) and records
+ * it in `pickedRef`, which `submit` reads to send a `mention_bot` instead of a
+ * plain message. Built like the `/` menu, and it shares its `activeRef`, so
+ * Enter picks from whichever menu is open instead of sending.
+ */
+function createMentionExtension(
+  activeRef: MutableRefObject<boolean>,
+  targetsRef: MutableRefObject<readonly MentionTarget[]>,
+  pickedRef: MutableRefObject<BotMention | null>,
+) {
+  return Extension.create({
+    name: "botMention",
+    addProseMirrorPlugins() {
+      let component: ReactRenderer | null = null;
+      let unmount: (() => void) | null = null;
+      let selectedIndex = 0;
+      let currentItems: MentionTarget[] = [];
+      let currentCommand: ((target: MentionTarget) => void) | null = null;
+
+      const menuProps = () => ({
+        items: currentItems,
+        selectedIndex,
+        onHover: applySelection,
+        onPick: currentCommand,
+        showProfile: new Set(targetsRef.current.map((target) => target.profileId)).size > 1,
+      });
+      function applySelection(index: number) {
+        selectedIndex = index;
+        component?.updateProps(menuProps());
+      }
+      function close() {
+        activeRef.current = false;
+        unmount?.();
+        component?.destroy();
+        component = null;
+      }
+
+      return [
+        mentionDecorationPlugin(pickedRef),
+        Suggestion<MentionTarget, MentionTarget>({
+          pluginKey: new PluginKey("botMentionSuggestion"),
+          editor: this.editor,
+          char: "@",
+          allowSpaces: false,
+          items: ({ query }) => filterMentionTargets(query, targetsRef.current),
+          command: ({ editor, range, props }) => {
+            pickedRef.current = { profileId: props.profileId, botId: props.botId, name: props.name };
+            editor.chain().focus().insertContentAt(range, `${mentionToken(props)} `).run();
+          },
+          render: () => ({
+            onStart: (props) => {
+              currentItems = props.items;
+              currentCommand = props.command;
+              selectedIndex = 0;
+              activeRef.current = currentItems.length > 0;
+              component = new ReactRenderer(MentionMenu, { editor: props.editor, props: menuProps() });
+              unmount = props.mount(component.element);
+            },
+            onUpdate: (props) => {
+              currentItems = props.items;
+              currentCommand = props.command;
+              selectedIndex = 0;
+              activeRef.current = currentItems.length > 0;
+              component?.updateProps(menuProps());
+            },
+            onKeyDown: (props) => {
+              if (props.event.key === "Escape") {
+                close();
+                return true;
+              }
+              if (currentItems.length === 0) return false;
+              if (props.event.key === "ArrowDown") {
+                applySelection((selectedIndex + 1) % currentItems.length);
+                return true;
+              }
+              if (props.event.key === "ArrowUp") {
+                applySelection((selectedIndex - 1 + currentItems.length) % currentItems.length);
+                return true;
+              }
+              if (props.event.key === "Enter" || props.event.key === "Tab") {
+                currentCommand?.(currentItems[selectedIndex]);
+                return true;
+              }
+              return false;
+            },
+            onExit: close,
+          }),
+        }),
+      ];
+    },
+  });
+}
+
 /** Keyboard focus highlights the whole container (textarea + toolbar), not
  * just the isolated textarea. Voice flow: record → the mic button becomes a
  * stop square with the elapsed time → cancel or stop → transcribe → text
@@ -497,6 +621,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   {
     profile,
     onSend,
+    mentionTargets,
     disabled,
     sendBlockedReason,
     onBlockedSend,
@@ -560,6 +685,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const effortChoices = effortChoicesFor(modelCatalog, model);
   const effortChoicesRef = useRef(effortChoices);
   effortChoicesRef.current = effortChoices;
+  // The `@` menu reads the bots through refs for the same reason, and the
+  // bot picked from it waits in `pickedMentionRef` until the message is sent.
+  const mentionTargetsRef = useRef<readonly MentionTarget[]>(mentionTargets ?? []);
+  mentionTargetsRef.current = mentionTargets ?? [];
+  const pickedMentionRef = useRef<BotMention | null>(null);
+  const [mentionExtension] = useState(() => createMentionExtension(slashMenuActiveRef, mentionTargetsRef, pickedMentionRef));
   const [slashCommandExtension] = useState(() => createSlashCommandExtension(slashMenuActiveRef, slashCopyRef, modelCatalogRef, effortChoicesRef));
   // Channel back to the dynamic placeholder (see `createPlaceholderExtension`)
   // and to the `Tab` handler below — both live outside Tiptap's render
@@ -589,8 +720,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // typing invalidates the suggestion it was computed from.
   const [typoConfirm, setTypoConfirm] = useState<{ text: string; suggestion: string } | null>(null);
   const extensions = useMemo(
-    () => [...EXTENSIONS, placeholderExtension, slashCommandExtension],
-    [placeholderExtension, slashCommandExtension],
+    () => [...EXTENSIONS, placeholderExtension, slashCommandExtension, mentionExtension],
+    [placeholderExtension, slashCommandExtension, mentionExtension],
   );
 
   const editor = useEditor({
@@ -754,7 +885,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   });
 
   function performSend(text: string): void {
-    onSend(text, pendingImages);
+    const { text: said, mention } = extractMention(text, mentionTargetsRef.current.length > 0 ? pickedMentionRef.current : null);
+    pickedMentionRef.current = null;
+    if (mention && said === "") return;
+    if (mention) onSend(said, pendingImages, mention);
+    else onSend(text, pendingImages);
     editor?.commands.clearContent(true);
     // Explicit immediate flush (not the debounce scheduled by the
     // `clearContent`-triggered `onUpdate`) — persists the empty draft right

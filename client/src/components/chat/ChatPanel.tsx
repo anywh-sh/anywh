@@ -31,6 +31,8 @@ import { useRelayChatMedia } from "@/components/chat/media/useRelayChatMedia";
 import { lacksFeature, useRelayFeatures } from "@/hooks/relay/useRelayFeatures";
 import { MessageLogSkeleton } from "@/components/chat/MessageLogSkeleton";
 import { ChatIdleState } from "@/components/chat/ChatIdleState";
+import { useMentionTargets } from "@/hooks/bots/useMentionTargets";
+import type { BotMention } from "@/lib/composer/mentions";
 import { Composer } from "@/components/chat/Composer";
 import { NativeTopBarMenu } from "@/components/chat/NativeTopBarMenu";
 import { NativeComposer, type NativeComposerHandle } from "@/components/chat/NativeComposer";
@@ -246,6 +248,7 @@ export function ChatPanel({
   besideRoom,
 }: ChatPanelProps) {
   const dict = useDict();
+  const mentionTargets = useMentionTargets();
   const log = useMessageLog();
   // Recomputed only when an entry is actually appended — `log.entries` keeps
   // its identity while text streams in (that lands in `streamingText`), so
@@ -481,6 +484,7 @@ export function ChatPanel({
     suggestion,
     dismissSuggestion,
     sendMessage,
+    mentionBot,
     stopTurn,
     setCwd,
     setAgent,
@@ -1029,7 +1033,7 @@ export function ChatPanel({
     if (protocolMismatch !== null) trackError("relay_version_mismatch");
   }, [protocolMismatch]);
 
-  const handleSend = (text: string, sentImages: PendingAttachment[]): void => {
+  const handleSend = (text: string, sentImages: PendingAttachment[], mention?: BotMention): void => {
     // The composers are disabled while not live; this covers the other
     // callers (a room's composer, a suggestion) so nothing is sent into a
     // closed socket and lost.
@@ -1064,6 +1068,17 @@ export function ChatPanel({
     }
     if (command?.name === "effort") {
       setEffort(command.effort);
+      return;
+    }
+    // `@bot`: the person's words are not a turn of this conversation. The
+    // session's own agent writes the brief for the bot in a turn of the
+    // relay's, and the note for it is what shows up here.
+    if (mention) {
+      mentionBot(text, mention);
+      images.clearWithoutRevoke();
+      setTurnStartedAt(Date.now());
+      dismissSuggestion();
+      onActivity?.();
       return;
     }
     if (sentImages.length > 0) trackFeature("attachment");
@@ -1328,6 +1343,9 @@ export function ChatPanel({
                 suggestion={suggestion}
                 onChangeDraft={setDraft}
                 onSend={handleSend}
+                // A bot's own conversation, a room's agents and a conversation
+                // not started yet have no session to hand over.
+                mentionTargets={onOpenTask || besideRoom || roomMode || isNewConversation ? undefined : mentionTargets}
                 className={showingIdle ? "shadow-lift" : undefined}
                 sendBlockedReason={sendBlockedReason}
                 onBlockedSend={agentSignedOut ? recheckLogin : undefined}

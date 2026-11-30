@@ -746,6 +746,9 @@ body {
 .composer-command-name {
   color: var(--primary);
 }
+.composer-mention {
+  color: var(--primary);
+}
 
 /* Markdown in the assistant's replies (react-markdown). No typography
  * plugin — the app is small enough to write this by hand instead of pulling
