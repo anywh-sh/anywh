@@ -7,7 +7,7 @@ import { McpPermissionBridge } from "./bridges/permissionBridge.js";
 import { ROOM_BRIDGE_PATH, RoomBridge, roomKeyPathFor } from "./bridges/roomBridge.js";
 import { defaultCwd, profileDataDirs } from "./host/paths.js";
 import { extractPdfText } from "./host/pdfText.js";
-import { ensureSelfRegistered } from "./host/profileRegistry.js";
+import { ensureSelfRegistered, listProfiles } from "./host/profileRegistry.js";
 import { managedByApp } from "./host/profileServices.js";
 import { claudeRuntimeDef } from "./runtimes/defs/claude/index.js";
 import { codexRuntimeDef } from "./runtimes/defs/codex.js";
@@ -301,6 +301,10 @@ const botManager = new BotManager({
   sessionStore,
   rooms: roomManager,
   sessions: sessionManager,
+  profile: async () => {
+    const own = (await listProfiles()).find((each) => each.port === PORT);
+    return own ? { id: own.id, label: own.label } : undefined;
+  },
   runtimes: () => roomRuntimes,
   hostConnected: () => agentHost?.status === "connected",
   // A bot whose agent hit a usage limit waits for that agent's spent window.
@@ -806,7 +810,17 @@ wss.on("connection", (socket: WebSocket, request) => {
     } catch {
       return;
     }
-    dispatchChatMessage(session, socket, parsed, (agentId) => sessionManager.setAgent(sessionId, agentId));
+    dispatchChatMessage(
+      session,
+      socket,
+      parsed,
+      (agentId) => sessionManager.setAgent(sessionId, agentId),
+      (mention) => {
+        void botManager.mentionFromSession({ sessionId, text: mention.text, target: mention.bot }).then((result) => {
+          if (!result.ok) socket.send(JSON.stringify({ type: "mention_error", bot: mention.bot.botId, error: result.error }));
+        });
+      },
+    );
   });
 
   socket.on("close", () => {

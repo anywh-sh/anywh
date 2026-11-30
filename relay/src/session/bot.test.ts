@@ -51,3 +51,12 @@ test("a mascot nobody picked comes from the name, in the character's own tone", 
   const mascot = defaultMascot("Vigia");
   assert.equal(mascot.tone, BOT_CHARACTER_TONES[mascot.character]);
 });
+
+test("a task's origin is a bot or a session, and a record written before sessions existed still loads", () => {
+  const rec = (from: unknown): unknown => ({ id: "b", name: "B", mascot: { character: "bip", tone: "sand" }, roomId: "r", paused: false, firstRun: false, createdAt: 1, nextTaskN: 2, schedules: [], tasks: [{ n: 1, title: "t", status: "planned", workerIds: [], notes: [], createdAt: 1, updatedAt: 1, ...(from === undefined ? {} : { from }) }] });
+  assert.equal(isBotRecord(rec(undefined)), true);
+  assert.equal(isBotRecord(rec({ botId: "a", taskN: 2 })), true);
+  assert.equal(isBotRecord(rec({ session: { profileId: "work", sessionId: "s", title: "T" } })), true);
+  assert.equal(isBotRecord(rec({ session: { profileId: "", sessionId: "s", title: "T" } })), false);
+  assert.equal(isBotRecord(rec({})), false);
+});

@@ -21,9 +21,13 @@ import {
   type BotRecord,
   type BotRunOutcome,
   type BotSchedule,
+  originBot,
+  type BotSessionOrigin,
   type BotTask,
+  type BotTaskOrigin,
   type BotTaskStatus,
 } from "./bot.js";
+import { cappedBrief, mentionBriefText, mentionFailedText, mentionTaskTitle, sessionHandoffText, type MentionTarget } from "./botSessions.js";
 import { SOUL_MAX, memoryForPrompt, type BotFiles, type MemoryLine } from "./botFiles.js";
 import {
   parseBotAskArgs,
@@ -120,6 +124,8 @@ export interface BotManagerOptions {
   readonly hostConnected: () => boolean;
   /** Tells the person's devices that a bot needs them. */
   readonly notifyPerson?: (event: { roomId: string; draft: PushNotificationDraft; watched: boolean }) => void;
+  /** This relay's own profile, to tell a bot on this profile from one on another. */
+  readonly profile?: () => Promise<{ id: string; label: string } | undefined>;
   readonly now?: () => number;
   /** Time zone schedules are read in; the host's by default. */
   readonly timezone?: string;
@@ -160,7 +166,7 @@ export interface BotTaskView {
   doneMeans?: string;
   question?: BotTask["question"];
   /** The bot that handed it over; `name` is null once that bot is gone. */
-  from?: { botId: string; name: string | null };
+  from?: { botId: string; name: string | null } | { session: BotSessionOrigin };
   notes: BotTask["notes"];
   workers: BotWorkerView[];
   createdAt: number;
@@ -784,6 +790,57 @@ export class BotManager implements RoomBots {
     });
   }
 
+  // ------------------------------------------------------------ mentions
+
+  /** The person mentioned a bot in a session: the session's own agent writes
+   * the brief in a turn of its own, and the brief becomes a task on the bot.
+   * Answers once the turn is queued; how it ends is a note in the session. */
+  async mentionFromSession(input: { sessionId: string; text: string; target: MentionTarget }): Promise<BotResult<{ queued: true }>> {
+    const text = input.text.trim();
+    if (text === "") return { ok: false, status: 400, error: "the mention is empty" };
+    const own = await this.options.profile?.();
+    const ownId = own?.id ?? input.target.profileId;
+    if (input.target.profileId !== ownId) return { ok: false, status: 400, error: "that bot lives on another profile" };
+    const bot = this.store.get(input.target.botId);
+    if (!bot) return { ok: false, status: 404, error: "there is no such bot" };
+    if (bot.paused) return { ok: false, status: 409, error: `${bot.name} is paused` };
+    if (bot.tasks.filter((each) => !isClosed(each.status)).length >= BOT_OPEN_TASKS_MAX) return { ok: false, status: 409, error: `${bot.name}'s task list is full` };
+    const session = this.options.sessions.peek(input.sessionId) ?? this.options.sessions.getOrCreate(input.sessionId);
+    const profileLabel = own?.label ?? ownId;
+    session.submitBotTurn(mentionBriefText(bot.name, text), {
+      kind: "bot_note",
+      label: `mention:${bot.name}`,
+      onSettled: (outcome) => {
+        const brief = cappedBrief(outcome.reply ?? "");
+        if (outcome.failed || outcome.stopped || outcome.limited || brief === "") {
+          session.submitBotTurn(mentionFailedText(bot.name, outcome.limited ? "limited" : outcome.stopped ? "stopped" : "failed"), { kind: "bot_note", label: `mention_failed:${bot.name}` });
+          return;
+        }
+        this.receiveSessionHandoff(bot.id, { profileId: ownId, sessionId: input.sessionId, title: this.options.sessionStore.getTitle(input.sessionId) ?? input.sessionId }, profileLabel, brief);
+      },
+    });
+    return { ok: true, value: { queued: true } };
+  }
+
+  /** A task from a session lands on the bot, with the brief as its first note. */
+  private receiveSessionHandoff(botId: string, origin: BotSessionOrigin, profileLabel: string, brief: string): void {
+    const bot = this.store.get(botId);
+    if (!bot) return;
+    const at = this.now();
+    const n = bot.nextTaskN;
+    const title = mentionTaskTitle(origin.title) || "Task from a session";
+    this.store.update(botId, (current) => ({
+      ...current,
+      nextTaskN: current.nextTaskN + 1,
+      tasks: [...current.tasks, { n, title, status: "planned", workerIds: [], from: { session: origin }, notes: [{ text: brief, at }], createdAt: at, updatedAt: at }],
+    }));
+    this.options.sessions.getOrCreate(bot.roomId).submitBotTurn(sessionHandoffText({ title: origin.title, profileLabel }, n, title, brief), {
+      kind: "bot_note",
+      label: `session_handoff:${n}:${origin.title}`,
+      onSettled: (outcome) => this.turnSettled(botId, outcome),
+    });
+  }
+
   private botHandoff(bot: BotRecord, args: unknown): RoomToolResult {
     const parsed = parseBotHandoffArgs(args);
     if (!parsed.ok) return fail(parsed.error);
@@ -822,12 +879,14 @@ export class BotManager implements RoomBots {
    * out) the task's latest note. */
   private tellSender(botId: string, before: BotTask, status: "done" | "canceled", note: string | null | undefined, byPerson: boolean): void {
     if (!before.from || isClosed(before.status)) return;
-    const sender = this.store.get(before.from.botId);
+    const origin = originBot(before.from);
+    if (!origin) return;
+    const sender = this.store.get(origin.botId);
     const holder = this.store.get(botId);
     if (!sender || !holder) return;
     const after = holder.tasks.find((each) => each.n === before.n);
     const lastNote = note === null ? undefined : (note ?? after?.notes.at(-1)?.text);
-    const forTaskN = before.from.taskN;
+    const forTaskN = origin.taskN;
     this.noteOwnTask(sender.id, forTaskN !== undefined && sender.tasks.some((each) => each.n === forTaskN) ? forTaskN : undefined, `${holder.name} closed #${before.n}: ${status}.`);
     this.options.sessions
       .getOrCreate(sender.roomId)
@@ -1084,6 +1143,11 @@ export class BotManager implements RoomBots {
     return this.options.sessionStore.getPendingChoice(id) !== undefined || this.options.sessionStore.getPendingApproval(id) !== undefined;
   }
 
+  private originView(from: BotTaskOrigin): NonNullable<BotTaskView["from"]> {
+    const bot = originBot(from);
+    return bot ? { botId: bot.botId, name: this.store.get(bot.botId)?.name ?? null } : { session: (from as { session: BotSessionOrigin }).session };
+  }
+
   private taskView(task: BotTask): BotTaskView {
     return {
       n: task.n,
@@ -1091,7 +1155,7 @@ export class BotManager implements RoomBots {
       status: taskStatus(task, (id) => this.awaitsPerson(id)),
       ...(task.doneMeans ? { doneMeans: task.doneMeans } : {}),
       ...(task.question ? { question: task.question } : {}),
-      ...(task.from ? { from: { botId: task.from.botId, name: this.store.get(task.from.botId)?.name ?? null } } : {}),
+      ...(task.from ? { from: this.originView(task.from) } : {}),
       notes: task.notes,
       workers: task.workerIds.map((agentId) => {
         const room = this.options.sessionStore.getRoom(agentId);

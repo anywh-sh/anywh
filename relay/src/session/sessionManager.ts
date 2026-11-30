@@ -604,6 +604,10 @@ export class SessionManager {
         // ends in NO_REPLY and never gets here), and so are a question and a
         // failure.
         if (this.rooms.isBot?.(id) && (draft.kind === "turn_stopped" || (draft.kind === "turn_completed" && turn !== "bot_schedule"))) return;
+        // The same for the relay's own note turns in an ordinary session (the
+        // brief a mention asks for): the person typed the mention, the end of
+        // that turn is not news.
+        if (turn === "bot_note" && (draft.kind === "turn_stopped" || draft.kind === "turn_completed")) return;
         this.onPushNotifiable?.({ ...draft, sessionId: id, ts: Date.now(), watched });
       },
       onEvent: (event) => {

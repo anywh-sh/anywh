@@ -33,5 +33,9 @@
  * prompt and the instruction as a plain bubble — it looks fine while
  * showing the wrong thing, exactly the skew this number exists to surface
  * as "update the app".
+ *
+ * 4 -> 5: `mention_bot`, a client -> relay message that hands a bot a task
+ * from a session. An older relay drops a message type it does not know
+ * without a word, so a client that sent it would look as if it had worked.
  */
-export const WS_PROTOCOL_VERSION = 4;
+export const WS_PROTOCOL_VERSION = 5;

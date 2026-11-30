@@ -17,6 +17,20 @@ export function isUserMessage(value: unknown): value is UserMessage {
   );
 }
 
+export interface MentionBotMessage {
+  type: "mention_bot";
+  text: string;
+  bot: { profileId: string; botId: string };
+}
+
+export function isMentionBotMessage(value: unknown): value is MentionBotMessage {
+  if (typeof value !== "object" || value === null) return false;
+  const { type, text, bot } = value as Record<string, unknown>;
+  if (type !== "mention_bot" || typeof text !== "string" || typeof bot !== "object" || bot === null) return false;
+  const { profileId, botId } = bot as Record<string, unknown>;
+  return typeof profileId === "string" && profileId !== "" && typeof botId === "string" && botId !== "";
+}
+
 export function isStopTurnMessage(value: unknown): value is { type: "stop_turn" } {
   return typeof value === "object" && value !== null && (value as { type?: unknown }).type === "stop_turn";
 }

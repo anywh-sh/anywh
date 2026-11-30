@@ -30,9 +30,21 @@ export interface BotTaskNote {
   at: number;
 }
 
-export interface BotTaskOrigin {
-  botId: string;
-  taskN?: number;
+/** Where a handed-over task came from: another bot (`botId`, and the
+ * sender's own task it was for), or a session the person mentioned the bot
+ * in. */
+export type BotTaskOrigin = { botId: string; taskN?: number } | { session: BotSessionOrigin };
+
+export interface BotSessionOrigin {
+  profileId: string;
+  sessionId: string;
+  title: string;
+}
+
+/** The sending bot of a task another bot handed over, `undefined` for a
+ * task that came from a session. */
+export function originBot(from: BotTaskOrigin | undefined): { botId: string; taskN?: number } | undefined {
+  return from && "botId" in from ? from : undefined;
 }
 
 export interface BotTask {
@@ -191,7 +203,12 @@ function isQuestion(value: unknown): value is BotTaskQuestion {
 }
 
 function isOrigin(value: unknown): value is BotTaskOrigin {
-  return isRecord(value) && typeof value.botId === "string" && value.botId !== "" && (value.taskN === undefined || (Number.isInteger(value.taskN) && (value.taskN as number) > 0));
+  if (!isRecord(value)) return false;
+  if (value.session !== undefined) {
+    const session = value.session;
+    return isRecord(session) && typeof session.profileId === "string" && session.profileId !== "" && typeof session.sessionId === "string" && session.sessionId !== "" && typeof session.title === "string";
+  }
+  return typeof value.botId === "string" && value.botId !== "" && (value.taskN === undefined || (Number.isInteger(value.taskN) && (value.taskN as number) > 0));
 }
 
 function isTask(value: unknown): value is BotTask {
