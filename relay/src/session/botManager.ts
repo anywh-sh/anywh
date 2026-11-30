@@ -117,6 +117,8 @@ const SCHEDULER_RETRY_MS = 30 * 1000;
 const RUN_STALE_MS = 60 * 60 * 1000;
 /** How long a bot waits after a usage limit whose reset nobody reported. */
 const UNKNOWN_RESET_HOLD_MS = 60 * 60 * 1000;
+/** How long a send into a session waits for its reply before another may go. */
+const OPEN_SEND_TTL_MS = 10 * 60 * 1000;
 
 /** The live session of a bot's room, as much of it as bots use. */
 export interface BotSession {
@@ -273,8 +275,10 @@ export class BotManager implements RoomBots {
   private readonly running = new Map<string, number>();
   private started = false;
   /** Sends into a session still waiting for its reply, as `botId>ref`: one
-   * at a time per bot and session. In memory only, like the peers'. */
-  private readonly openSends = new Set<string>();
+   * at a time per bot and session, with when it was sent: one whose reply
+   * never came (the other relay restarted, a post was lost) frees itself
+   * after `OPEN_SEND_TTL_MS`. In memory only, like the peers'. */
+  private readonly openSends = new Map<string, number>();
   /** Questions between bots waiting for their answer, as `asker>asked`:
    * one at a time per pair. In memory only: a restart drops them, and frees
    * the pair. */
@@ -774,6 +778,14 @@ export class BotManager implements RoomBots {
   }
 
   /** Counts one message against the sender's hourly limit, or says why not. */
+  private sendIsOpen(pair: string): boolean {
+    const sentAt = this.openSends.get(pair);
+    if (sentAt === undefined) return false;
+    if (this.now() - sentAt < OPEN_SEND_TTL_MS) return true;
+    this.openSends.delete(pair);
+    return false;
+  }
+
   private takeSend(bot: BotRecord): string | undefined {
     const now = this.now();
     const window = sendWindow(this.sends.get(bot.id) ?? [], now);
@@ -868,7 +880,7 @@ export class BotManager implements RoomBots {
         const failed = (why: "failed" | "stopped" | "limited"): void => session.submitBotTurn(mentionFailedText(name, why), { kind: "bot_note", label: `mention_failed:${name}` });
         if (outcome.failed || outcome.stopped || outcome.limited || brief === "") return failed(outcome.limited ? "limited" : outcome.stopped ? "stopped" : "failed");
         if (input.target.profileId === ownId) {
-          this.receiveSessionHandoff(input.target.botId, source, profileLabel, brief);
+          this.receiveSessionHandoff(input.target.botId, source, profileLabel, brief, true);
           return;
         }
         // The title is read when the brief is done: the turn may have named the session.
@@ -881,7 +893,7 @@ export class BotManager implements RoomBots {
   }
 
   /** A task from a session lands on the bot, with the brief as its first note. */
-  private receiveSessionHandoff(botId: string, origin: BotSessionOrigin, profileLabel: string, brief: string): void {
+  private receiveSessionHandoff(botId: string, origin: BotSessionOrigin, profileLabel: string, brief: string, grantsRead: boolean): void {
     const bot = this.store.get(botId);
     if (!bot) return;
     const at = this.now();
@@ -891,8 +903,8 @@ export class BotManager implements RoomBots {
       ...current,
       nextTaskN: current.nextTaskN + 1,
       tasks: [...current.tasks, { n, title, status: "planned", workerIds: [], from: { session: origin }, notes: [{ text: brief, at }], createdAt: at, updatedAt: at }],
-      // Mentioning a bot in a session lets it read that session.
-      sessionAccess: withGrant(current.sessionAccess, { profileId: origin.profileId, sessionId: origin.sessionId, level: "read", at }),
+      // Mentioning a bot in a session on this profile lets it read that session.
+      ...(grantsRead ? { sessionAccess: withGrant(current.sessionAccess, { profileId: origin.profileId, sessionId: origin.sessionId, level: "read", at }) } : {}),
     }));
     this.options.sessions.getOrCreate(bot.roomId).submitBotTurn(sessionHandoffText({ title: origin.title, profileLabel }, n, title, brief), {
       kind: "bot_note",
@@ -984,10 +996,10 @@ export class BotManager implements RoomBots {
     const gated = this.gateSession(bot, { profileId: row.profileId, sessionId: row.sessionId, title: row.title }, "control");
     if (gated) return gated;
     const pair = `${bot.id}>${ref}`;
-    if (this.openSends.has(pair)) return fail(`You already sent something to "${row.title}"; wait for its reply first.`);
+    if (this.sendIsOpen(pair)) return fail(`You already sent something to "${row.title}"; wait for its reply first.`);
     const limited = this.takeSend(bot);
     if (limited) return fail(limited);
-    this.openSends.add(pair);
+    this.openSends.set(pair, this.now());
     const name = bot.name;
     if (!(await this.isOwn(row.profileId))) {
       const own = await this.options.profile?.();
@@ -1030,6 +1042,8 @@ export class BotManager implements RoomBots {
 
   /** One session's conversation as text blocks, for a bot of another profile. */
   async peerBlocks(sessionId: string): Promise<string[] | undefined> {
+    // The titled sessions only: a bot's own conversation is not one of them.
+    if (!this.options.sessions.listTitled?.().some((row) => row.id === sessionId)) return undefined;
     const events = await this.options.sessions.readEvents?.(sessionId);
     return events ? transcriptBlocks(events) : undefined;
   }
@@ -1055,7 +1069,11 @@ export class BotManager implements RoomBots {
   receiveSessionReply(botId: string, answer: PeerSessionReply): BotResult<null> {
     const bot = this.store.get(botId);
     if (!bot) return { ok: false, status: 404, error: "bot not found" };
-    this.openSends.delete(`${bot.id}>${answer.sessionRef}`);
+    // Only a reply to a send that is waiting: anyone who can reach this relay
+    // could otherwise write "Session X replied" into a bot's conversation.
+    const pair = `${bot.id}>${answer.sessionRef}`;
+    if (!this.sendIsOpen(pair)) return { ok: false, status: 409, error: "no send is waiting for that reply" };
+    this.openSends.delete(pair);
     this.deliverSessionReply(bot.id, answer.title, answer.why, answer.reply);
     return { ok: true, value: null };
   }
@@ -1066,7 +1084,9 @@ export class BotManager implements RoomBots {
     if (!bot) return { ok: false, status: 404, error: "bot not found" };
     if (bot.paused) return { ok: false, status: 409, error: `${bot.name} is paused` };
     if (bot.tasks.filter((each) => !isClosed(each.status)).length >= BOT_OPEN_TASKS_MAX) return { ok: false, status: 409, error: `${bot.name}'s task list is full` };
-    this.receiveSessionHandoff(bot.id, request.source, request.profileLabel, cappedBrief(request.brief));
+    // No read is granted here: nothing on this side can tell that the person
+    // mentioned the bot in that session, so the bot asks for it like for any other.
+    this.receiveSessionHandoff(bot.id, request.source, request.profileLabel, cappedBrief(request.brief), false);
     return { ok: true, value: null };
   }
 

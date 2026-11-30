@@ -30,11 +30,12 @@ const bot: BotRecord = {
 };
 
 /** One bot on a real bots file; every relay turn is kept for the test. */
-async function withMentions(run: (ctx: { manager: BotManager; store: BotStore; turns: Turn[] }) => Promise<void>): Promise<void> {
+async function withMentions(run: (ctx: { manager: BotManager; store: BotStore; turns: Turn[]; advance: (ms: number) => void }) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "anywh-botmention-"));
   const store = new BotStore(join(dir, "p-bots.json"));
   store.put(bot);
   const turns: Turn[] = [];
+  let clock = Date.parse("2026-11-30T13:30:00Z");
   const session = (roomId: string): BotSession => ({
     submitBotTurn: (text, turn) => {
       turns.push({ roomId, text, label: turn.label, settle: (outcome) => turn.onSettled?.(outcome) });
@@ -73,12 +74,12 @@ async function withMentions(run: (ctx: { manager: BotManager; store: BotStore; t
     profile: () => Promise.resolve({ id: "work", label: "Work" }),
     runtimes: () => ["claude"],
     hostConnected: () => true,
-    now: () => Date.parse("2026-11-30T13:30:00Z"),
+    now: () => clock,
     setTimer: () => () => {},
     timezone: "America/Sao_Paulo",
   });
   try {
-    await run({ manager, store, turns });
+    await run({ manager, store, turns, advance: (ms) => (clock += ms) });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -227,5 +228,17 @@ test("session_send needs control, runs a turn in the target and brings the reply
     await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "and now" });
     turns.at(-1)!.settle({ silenced: false, failed: true });
     assert.deepEqual(botTurnKind(turns.at(-1)!.text), { kind: "bot_note", label: "session_noanswer:Release notes" });
+  });
+});
+
+test("a send whose reply never came frees its session after ten minutes, not before", async () => {
+  await withMentions(async ({ manager, store, advance }) => {
+    await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "ship it" });
+    manager.decideAccess("rev", store.get("rev")!.accessRequests![0].id, "always");
+    assert.equal((await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "ship it" }))!.isError, false);
+    advance(9 * 60_000);
+    assert.equal((await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "again" }))!.isError, true);
+    advance(2 * 60_000);
+    assert.equal((await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "again" }))!.isError, false);
   });
 });
