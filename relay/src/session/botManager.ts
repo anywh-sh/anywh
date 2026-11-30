@@ -33,6 +33,7 @@ import {
   type BotTaskStatus,
 } from "./bot.js";
 import {
+  oneLine,
   accessLevelOf,
   botSendText,
   listRows,
@@ -878,7 +879,7 @@ export class BotManager implements RoomBots {
       name = remote.value;
     }
     const session = this.options.sessions.peek(input.sessionId) ?? this.options.sessions.getOrCreate(input.sessionId);
-    const source = { profileId: ownId, sessionId: input.sessionId, title: this.options.sessionStore.getTitle(input.sessionId) ?? input.sessionId };
+    const source = { profileId: ownId, sessionId: input.sessionId, title: oneLine(this.options.sessionStore.getTitle(input.sessionId) ?? input.sessionId) };
     session.submitBotTurn(mentionBriefText(name, text), {
       kind: "bot_note",
       label: `mention:${name}`,
@@ -891,7 +892,7 @@ export class BotManager implements RoomBots {
           return;
         }
         // The title is read when the brief is done: the turn may have named the session.
-        void this.peers.handoff(input.target.profileId, input.target.botId, { brief, profileLabel, source: { ...source, title: this.options.sessionStore.getTitle(input.sessionId) ?? source.title } }).then((sent) => {
+        void this.peers.handoff(input.target.profileId, input.target.botId, { brief, profileLabel, source: { ...source, title: oneLine(this.options.sessionStore.getTitle(input.sessionId) ?? source.title) } }).then((sent) => {
           if (!sent.ok) failed("failed");
         });
       },
@@ -926,12 +927,12 @@ export class BotManager implements RoomBots {
    * profile's, and those of the other running profiles. */
   private async sessionRows(): Promise<SessionRow[]> {
     const own = (await this.options.profile?.()) ?? { id: "default", label: "default" };
-    const rows: SessionRow[] = (this.options.sessions.listTitled?.() ?? []).map((row) => ({ profileId: own.id, profileLabel: own.label, sessionId: row.id, title: row.title, lastActiveAt: row.lastActiveAt }));
+    const rows: SessionRow[] = (this.options.sessions.listTitled?.() ?? []).map((row) => ({ profileId: own.id, profileLabel: own.label, sessionId: row.id, title: oneLine(row.title), lastActiveAt: row.lastActiveAt }));
     const others = (await this.peers.others(own.id)).filter((profile) => profile.running);
     const remote = await Promise.all(
       others.map(async (profile) => {
         const listed = await this.peers.list(profile.id);
-        return listed.ok ? listed.value.map((row) => ({ profileId: profile.id, profileLabel: profile.label, sessionId: row.id, title: row.title, lastActiveAt: row.lastActiveAt })) : [];
+        return listed.ok ? listed.value.map((row) => ({ profileId: profile.id, profileLabel: profile.label, sessionId: row.id, title: oneLine(row.title), lastActiveAt: row.lastActiveAt })) : [];
       }),
     );
     return [...rows, ...remote.flat()];
@@ -1062,7 +1063,8 @@ export class BotManager implements RoomBots {
   /** A bot of another profile sends into a session of this one: the turn
    * runs here and its end goes back to the profile the bot lives on. */
   acceptPeerTurn(sessionId: string, request: PeerTurnRequest): BotResult<null> {
-    const title = this.options.sessions.listTitled?.().find((row) => row.id === sessionId)?.title;
+    const rawTitle = this.options.sessions.listTitled?.().find((row) => row.id === sessionId)?.title;
+    const title = rawTitle === undefined ? undefined : oneLine(rawTitle);
     if (title === undefined) return { ok: false, status: 404, error: "session not found" };
     this.options.sessions.getOrCreate(sessionId).submitBotTurn(request.text, {
       kind: "bot_note",
@@ -1085,7 +1087,7 @@ export class BotManager implements RoomBots {
     const pair = `${bot.id}>${answer.sessionRef}`;
     if (!this.sendIsOpen(pair)) return { ok: false, status: 409, error: "no send is waiting for that reply" };
     this.openSends.delete(pair);
-    this.deliverSessionReply(bot.id, answer.title, answer.why, answer.reply);
+    this.deliverSessionReply(bot.id, oneLine(answer.title), answer.why, answer.reply);
     return { ok: true, value: null };
   }
 
@@ -1097,7 +1099,7 @@ export class BotManager implements RoomBots {
     if (bot.tasks.filter((each) => !isClosed(each.status)).length >= BOT_OPEN_TASKS_MAX) return { ok: false, status: 409, error: `${bot.name}'s task list is full` };
     // No read is granted here: nothing on this side can tell that the person
     // mentioned the bot in that session, so the bot asks for it like for any other.
-    this.receiveSessionHandoff(bot.id, request.source, request.profileLabel, cappedBrief(request.brief), false);
+    this.receiveSessionHandoff(bot.id, { ...request.source, title: oneLine(request.source.title) }, oneLine(request.profileLabel), cappedBrief(request.brief), false);
     return { ok: true, value: null };
   }
 
@@ -1115,7 +1117,7 @@ export class BotManager implements RoomBots {
     }
     if (pendingRequest(bot.accessRequests, session, level)) return fail(ACCESS_REQUESTED_TEXT);
     if ((bot.accessRequests ?? []).length >= BOT_ACCESS_REQUESTS_MAX) return fail("Too many access requests wait for the person; end your turn.");
-    const request: SessionAccessRequest = { id: randomUUID(), profileId: session.profileId, sessionId: session.sessionId, title: session.title, level, at: this.now() };
+    const request: SessionAccessRequest = { id: randomUUID(), profileId: session.profileId, sessionId: session.sessionId, title: oneLine(session.title), level, at: this.now() };
     this.store.update(bot.id, (current) => ({ ...current, accessRequests: [...(current.accessRequests ?? []), request] }));
     this.options.notifyPerson?.({
       roomId: bot.roomId,
