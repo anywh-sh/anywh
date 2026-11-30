@@ -734,6 +734,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     onUpdate: ({ editor: current }) => {
       setIsEmpty(current.isEmpty);
       setTypoConfirm(null);
+      // A bot picked from the `@` menu counts only while its `@name` is in the
+      // text: cleared text, a restored draft or an edited name drop the pick,
+      // so a name typed by hand later never goes to a bot picked long before.
+      const picked = pickedMentionRef.current;
+      if (picked && !serializeEditorContent(current.getJSON()).includes(mentionToken(picked))) pickedMentionRef.current = null;
       if (suppressDraftRef.current) {
         suppressDraftRef.current = false;
       } else {

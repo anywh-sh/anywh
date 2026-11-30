@@ -168,6 +168,24 @@ describe("Composer @mention", () => {
   });
 });
 
+describe("Composer @mention pick", () => {
+  it("a bot picked and then erased is not the target of a name typed by hand later", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <LocaleProvider>
+        <Harness onSend={onSend} mentionTargets={BOTS} />
+      </LocaleProvider>,
+    );
+    const field = screen.getByLabelText(en.chat.composer.placeholder);
+    await user.click(field);
+    await user.keyboard("@rel{Enter}");
+    await user.keyboard("{Control>}a{/Control}{Backspace}");
+    await user.keyboard("@Release do it{Enter}");
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("@Release do it", []);
+  });
+});
+
 describe("Composer", () => {
   it("with sending blocked, the text can be typed but not sent, and the button says why", async () => {
     const user = userEvent.setup();

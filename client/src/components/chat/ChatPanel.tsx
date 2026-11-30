@@ -1074,8 +1074,9 @@ export function ChatPanel({
     // session's own agent writes the brief for the bot in a turn of the
     // relay's, and the note for it is what shows up here.
     if (mention) {
+      // Attachments stay in the composer: the brief is the agent's to write
+      // and cannot carry them, so they are not silently dropped.
       mentionBot(text, mention);
-      images.clearWithoutRevoke();
       setTurnStartedAt(Date.now());
       dismissSuggestion();
       onActivity?.();
