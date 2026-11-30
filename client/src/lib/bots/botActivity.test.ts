@@ -27,6 +27,10 @@ describe("botActivityOf", () => {
     expect(botActivityOf(call("bot_list", {}))).toEqual({ kind: "peers" });
     expect(botActivityOf(call("bot_ask", { to: "Release", question: "What shipped?" }))).toEqual({ kind: "askedBot", name: "Release", text: "What shipped?" });
     expect(botActivityOf(call("bot_handoff", { to: "Fixer", title: "Fix it", details: "d" }))).toEqual({ kind: "handedOff", name: "Fixer", text: "Fix it" });
+    expect(botActivityOf(call("session_read", { session: "Android gaps" }))).toEqual({ kind: "readSession", text: "Android gaps" });
+    expect(botActivityOf(call("session_send", { session: "work/s1", message: "go" }))).toEqual({ kind: "sentToSession", text: "work/s1" });
+    // Listing sessions is a lookup, like listing the bots: no line.
+    expect(botActivityOf(call("session_list", {}))).toBeUndefined();
     expect(botActivityOf(call("bot_ask", { question: "q" })), "no bot named").toBeUndefined();
     expect(botActivityOf(call("bot_ask", { to: "Release", question: "q" }, { isError: true }))).toBeUndefined();
   });

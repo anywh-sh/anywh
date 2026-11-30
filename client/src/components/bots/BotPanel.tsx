@@ -6,10 +6,11 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Mascot } from "@/components/bots/Mascot";
+import { BotAccessCard } from "@/components/bots/BotAccessCard";
 import { BotTaskDetail } from "@/components/bots/BotTaskDetail";
 import { useRoomChannel } from "@/hooks/sala/useRoomChannel";
 import { useDict, useLocale } from "@/i18n";
-import { removeSchedule, runScheduleNow, setSchedulePaused } from "@/lib/bots/botClient";
+import { decideAccess, removeSchedule, runScheduleNow, setSchedulePaused } from "@/lib/bots/botClient";
 import { onPanelSettings, takePanelSettings } from "@/lib/bots/botSettingsRequest";
 import { onPanelTask, takePanelTask } from "@/lib/bots/botTaskRequest";
 import { BotSettings } from "@/components/bots/BotSettings";
@@ -107,6 +108,14 @@ export function BotPanelView({
     <BotTaskDetail profile={profile} bot={bot} task={task} onBack={() => setOpenTask(null)} onOpenSession={onOpenSession} />
   ) : (
     <ScrollArea className="min-h-0 flex-1">
+      {(bot.accessRequests ?? []).map((request) => (
+        <BotAccessCard
+          key={request.id}
+          botName={bot.name}
+          request={request}
+          onDecide={(decision) => decideAccess(profile, bot.id, request.id, decision)}
+        />
+      ))}
       <TaskList
         bot={bot}
         onOpen={(n) => {

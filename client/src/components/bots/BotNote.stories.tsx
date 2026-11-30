@@ -13,12 +13,23 @@ const NOTES: { schedule: boolean; label: string }[] = [
   { schedule: false, label: "peer_noanswer:Release" },
   { schedule: false, label: "peer_handoff:15:Release" },
   { schedule: false, label: "peer_closed:4:Fixer bot" },
+  { schedule: false, label: "mention:Eletrip revisor" },
+  { schedule: false, label: "mention_failed:Eletrip revisor" },
+  { schedule: false, label: "bot_send:Eletrip revisor" },
+  { schedule: false, label: "session_handoff:7:Android gaps" },
+  { schedule: false, label: "session_reply:Android gaps" },
+  { schedule: false, label: "session_noanswer:Android gaps" },
+  { schedule: false, label: "access:granted:read:Android gaps" },
+  { schedule: false, label: "access:once:control:Android gaps" },
+  { schedule: false, label: "access:denied:read:Android: gaps" },
 ];
 
 const PEER_ACTIVITY: BotActivity[] = [
   { kind: "peers" },
   { kind: "askedBot", name: "Release", text: "What shipped yesterday?" },
   { kind: "handedOff", name: "Fixer bot", text: "Fix the flaky wakeup test" },
+  { kind: "readSession", text: "Android gaps" },
+  { kind: "sentToSession", text: "Android gaps" },
 ];
 
 const meta = {
@@ -52,7 +63,7 @@ export const PeerActivity: Story = {
   render: () => (
     <div className="flex flex-col gap-2" data-testid="bot-peer-activity">
       {PEER_ACTIVITY.map((activity) => (
-        <BotActivityLine key={activity.kind} activity={activity} />
+        <BotActivityLine key={`${activity.kind}${"name" in activity ? activity.name : ""}`} activity={activity} />
       ))}
     </div>
   ),

@@ -1,4 +1,4 @@
-import { Ban, CalendarClock, CheckCheck, CircleSlash, Forward, MessageCircleQuestion, MessageSquareReply, Sparkles, type LucideIcon } from "lucide-react";
+import { AtSign, Ban, BookOpen, KeyRound, CalendarClock, CheckCheck, CircleSlash, Forward, MessageCircleQuestion, MessageSquareReply, Sparkles, type LucideIcon } from "lucide-react";
 import { useDict } from "@/i18n";
 import type { Dictionary } from "@/i18n/dictionary";
 import { fillTemplate } from "@/lib/bots/botActivity";
@@ -24,10 +24,29 @@ function noteOf(label: string, schedule: boolean, dict: Dictionary): { Icon: Luc
     const [, kind, n, name] = task;
     return { Icon: kind === "handoff" ? Forward : CheckCheck, text: fillTemplate(kind === "handoff" ? turn.peerHandoff : turn.peerClosed, { name, n }) };
   }
+  // A session's message to the bot: a task handed over, or what it replied.
+  const session = /^session_(handoff|reply|noanswer):(?:(\d+):)?(.+)$/s.exec(label);
+  if (session) {
+    const [, kind, n, title] = session;
+    if (kind === "handoff") return { Icon: Forward, text: fillTemplate(turn.sessionHandoff, { title, n: n ?? "" }) };
+    if (kind === "reply") return { Icon: BookOpen, text: fillTemplate(turn.sessionReply, { title }) };
+    return { Icon: CircleSlash, text: fillTemplate(turn.sessionNoAnswer, { title }) };
+  }
+  // What the person decided about a request to read or control a session.
+  const access = /^access:(granted|once|denied):(read|control):(.+)$/s.exec(label);
+  if (access) {
+    const [, decision, level, title] = access;
+    return { Icon: KeyRound, text: fillTemplate(turn.access[decision as keyof typeof turn.access], { level: dict.bots.access.levels[level as "read" | "control"], title }) };
+  }
+  // In an ordinary session: a bot the person mentioned, or one that wrote to it.
+  const mention = /^mention(_failed)?:(.+)$/s.exec(label);
+  if (mention) return { Icon: mention[1] ? CircleSlash : AtSign, text: fillTemplate(mention[1] ? turn.mentionFailed : turn.mention, { name: mention[2] }) };
+  const botSend = /^bot_send:(.+)$/s.exec(label);
+  if (botSend) return { Icon: AtSign, text: fillTemplate(turn.botSend, { name: botSend[1] }) };
   return { Icon: Sparkles, text: turn.created };
 }
 
-/** Where a bot's relay turn starts in its conversation: a schedule firing,
+/** Where a relay turn starts in a bot's conversation (and, for a mention, in an ordinary session): a schedule firing,
  * its creation, the person's answer to one of its tasks, a task they
  * canceled, or a message from another bot (a question, an answer, a task
  * handed over or closed). A note, never a bubble: nobody typed it. */

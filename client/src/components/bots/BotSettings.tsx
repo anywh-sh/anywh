@@ -10,9 +10,10 @@ import { Switch } from "@/components/ui/switch";
 import { TextButton } from "@/components/ui/text-button";
 import { Mascot } from "@/components/bots/Mascot";
 import { MASCOT_FRAME_STYLE, MascotPicker, mascotSummary } from "@/components/bots/MascotPicker";
+import { useProfiles } from "@/hooks/profiles/useProfiles";
 import { useDict } from "@/i18n";
-import { deleteBot, editMemoryLine, fetchBot, patchBot } from "@/lib/bots/botClient";
-import type { BotView, MemoryLine } from "@/lib/bots/botTypes";
+import { deleteBot, editMemoryLine, fetchBot, patchBot, revokeAccess } from "@/lib/bots/botClient";
+import type { BotView, MemoryLine, SessionAccessGrant } from "@/lib/bots/botTypes";
 import { mascotChoiceOf } from "@/lib/bots/mascot";
 import type { Profile } from "@/lib/profiles/profiles";
 import type { BotAction } from "@/lib/telemetry/events";
@@ -135,6 +136,10 @@ export function BotSettings({ profile, bot, onBack, initial }: BotSettingsProps)
           {loaded ? <MemoryList profile={profile} botId={bot.id} lines={loaded.memory} onChange={(memory) => setLoaded({ ...loaded, memory })} /> : <Loading failed={loadFailed} />}
         </Section>
 
+        <Section title={dict.bots.access.sectionTitle} count={bot.sessionAccess?.length}>
+          <SessionAccessList bot={bot} onRevoke={(grant) => save(revokeAccess(profile, bot.id, grant.profileId, grant.sessionId))} />
+        </Section>
+
         <Section title={copy.pauseOrDelete} last>
           <label className="flex cursor-pointer items-start gap-3">
             <Switch checked={bot.paused} onCheckedChange={(paused) => save(patchBot(profile, bot.id, { paused }), "pause_bot")} aria-label={bot.paused ? copy.resume : copy.pause} />
@@ -251,6 +256,36 @@ function MemoryList({ profile, botId, lines, onChange }: { profile: Profile; bot
         </div>
       ))}
       {failed && <p className="pt-2 text-xs text-destructive">{dict.bots.settings.saveFailed}</p>}
+    </div>
+  );
+}
+
+/** What the bot may read or control: one row per session, with the level and
+ * the profile the session lives on, and the way to take it back. */
+function SessionAccessList({ bot, onRevoke }: { bot: BotView; onRevoke: (grant: SessionAccessGrant) => void }) {
+  const dict = useDict();
+  const profiles = useProfiles();
+  const grants = bot.sessionAccess ?? [];
+  if (grants.length === 0) return <p className="text-xs text-text-faint">{dict.bots.access.empty}</p>;
+  return (
+    <div className="flex flex-col">
+      {grants.map((grant) => (
+        <div key={`${grant.profileId}/${grant.sessionId}/${grant.level}/${grant.once ? "once" : "always"}`} className="flex items-center gap-2 border-b border-border py-2 last:border-b-0" data-testid="bot-session-access">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-[13px] text-foreground">{grant.title ?? grant.sessionId}</span>
+            <span className="flex items-center gap-1.5 font-mono text-[10.5px] text-text-faint">
+              <Badge variant="outline" className="px-1 py-0 font-mono text-[10px] normal-case">
+                {dict.bots.access.levels[grant.level]}
+              </Badge>
+              {grant.once ? dict.bots.access.once : null}
+              {profiles.length > 1 ? profiles.find((each) => each.id === grant.profileId)?.label ?? grant.profileId : null}
+            </span>
+          </span>
+          <Button variant="quiet" size="icon-xs" aria-label={dict.bots.access.revoke} title={dict.bots.access.revoke} onClick={() => onRevoke(grant)}>
+            <Trash2 />
+          </Button>
+        </div>
+      ))}
     </div>
   );
 }
