@@ -1344,8 +1344,8 @@ export function ChatPanel({
                 onChangeDraft={setDraft}
                 onSend={handleSend}
                 // A bot's own conversation, a room's agents and a conversation
-                // not started yet have no session to hand over.
-                mentionTargets={onOpenTask || besideRoom || roomMode || isNewConversation ? undefined : mentionTargets}
+                // with no turn yet (nothing to brief from) have no session to hand over.
+                mentionTargets={onOpenTask || besideRoom || roomMode || !showingLog ? undefined : mentionTargets}
                 className={showingIdle ? "shadow-lift" : undefined}
                 sendBlockedReason={sendBlockedReason}
                 onBlockedSend={agentSignedOut ? recheckLogin : undefined}
