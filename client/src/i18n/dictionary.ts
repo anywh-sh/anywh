@@ -496,6 +496,8 @@ export interface Dictionary {
         /** Toggles between fitting the screen and the image's own pixels. */
         actualSize: string;
         fitToScreen: string;
+        zoomIn: string;
+        zoomOut: string;
         /** Puts the image itself on the clipboard, as a PNG. A video has no
          * copy: no webview's clipboard takes one. */
         copyImage: string;

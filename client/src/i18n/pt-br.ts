@@ -52,6 +52,8 @@ export const ptBr: Dictionary = {
         next: "Próxima",
         actualSize: "Tamanho real",
         fitToScreen: "Ajustar à tela",
+        zoomIn: "Aumentar zoom",
+        zoomOut: "Diminuir zoom",
         copyImage: "Copiar imagem",
         imageCopied: "Imagem copiada",
         copyImageFailed: "Não foi possível copiar a imagem",
