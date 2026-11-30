@@ -1082,7 +1082,7 @@ export class BotManager implements RoomBots {
       if (used.grants.length !== (bot.sessionAccess ?? []).length) this.store.update(bot.id, (current) => ({ ...current, sessionAccess: used.grants }));
       return undefined;
     }
-    if (pendingRequest(bot.accessRequests, session, level)) return ok(ACCESS_REQUESTED_TEXT);
+    if (pendingRequest(bot.accessRequests, session, level)) return fail(ACCESS_REQUESTED_TEXT);
     if ((bot.accessRequests ?? []).length >= BOT_ACCESS_REQUESTS_MAX) return fail("Too many access requests wait for the person; end your turn.");
     const request: SessionAccessRequest = { id: randomUUID(), profileId: session.profileId, sessionId: session.sessionId, title: session.title, level, at: this.now() };
     this.store.update(bot.id, (current) => ({ ...current, accessRequests: [...(current.accessRequests ?? []), request] }));
@@ -1091,7 +1091,7 @@ export class BotManager implements RoomBots {
       draft: promptDraft({ title: `${bot.name} · ${session.title}`, kind: "approval", firstQuestion: `${bot.name} wants to ${level === "read" ? "read" : "control"} "${session.title}"` }),
       watched: this.options.sessions.peek(bot.roomId)?.isAnyoneLooking() ?? false,
     });
-    return ok(ACCESS_REQUESTED_TEXT);
+    return fail(ACCESS_REQUESTED_TEXT);
   }
 
   /** The person decides a pending request (the card's three buttons). */

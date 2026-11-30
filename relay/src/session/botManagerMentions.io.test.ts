@@ -137,7 +137,7 @@ test("a mention lets the bot read that session, and nothing else", async () => {
     turns[0].settle({ silenced: false, failed: false, reply: "brief" });
     const bot = store.get("rev")!;
     assert.equal(manager.gateSession(bot, { profileId: "work", sessionId: "sess-1", title: "Android gaps" }, "read"), undefined);
-    assert.equal(manager.gateSession(store.get("rev")!, { profileId: "work", sessionId: "sess-1", title: "Android gaps" }, "control")?.isError, false, "control is asked for");
+    assert.equal(manager.gateSession(store.get("rev")!, { profileId: "work", sessionId: "sess-1", title: "Android gaps" }, "control")?.isError, true, "control is asked for, and the call did not do what it names");
     assert.equal(store.get("rev")!.accessRequests?.length, 1);
   });
 });
