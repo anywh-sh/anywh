@@ -26,7 +26,7 @@ describe("Bot panel stories", () => {
     expect(screen.queryByRole("button", { name: copy.task.openSession })).not.toBeInTheDocument();
   });
 
-  it("an access request is a card with the level asked and three answers", async () => {
+  it("an access request is a card with the level asked and three answers", () => {
     render(<AccessRequests />);
     const cards = screen.getAllByTestId("bot-access-card");
     expect(cards).toHaveLength(2);

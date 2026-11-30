@@ -16,7 +16,7 @@ describe("BotAccessCard", () => {
     await userEvent.click(screen.getByRole("button", { name: en.bots.access.once }));
     expect(onDecide).toHaveBeenCalledExactlyOnceWith("once");
     expect(screen.getByRole("button", { name: en.bots.access.always })).toBeDisabled();
-    await act(async () => resolve());
+    await act(() => Promise.resolve(resolve()));
     expect(screen.getByRole("button", { name: en.bots.access.always })).toBeEnabled();
   });
 
