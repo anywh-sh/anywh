@@ -45,7 +45,7 @@ describe("media viewer stories", () => {
     const names = within(header(dialog))
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label"));
-    expect(names).toEqual([copy.actualSize, copy.copyImage, en.common.download, en.common.close]);
+    expect(names).toEqual([copy.zoomOut, copy.actualSize, copy.zoomIn, copy.copyImage, en.common.download, en.common.close]);
   });
 
   it("Image toggles between fitting the stage and its own pixels", async () => {

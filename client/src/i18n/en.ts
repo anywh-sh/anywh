@@ -52,6 +52,8 @@ export const en: Dictionary = {
         next: "Next",
         actualSize: "Actual size",
         fitToScreen: "Fit to screen",
+        zoomIn: "Zoom in",
+        zoomOut: "Zoom out",
         copyImage: "Copy image",
         imageCopied: "Image copied",
         copyImageFailed: "Couldn't copy the image",

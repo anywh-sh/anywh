@@ -11,6 +11,7 @@ import type { ChatMediaSource } from "@/lib/media/relayMediaSource";
 import { isIOS } from "@/lib/platform/platform";
 import { cn } from "@/lib/utils";
 import { useMediaSrc } from "@/components/chat/media/chatMediaContext";
+import { useZoomPan, type ZoomPan } from "@/components/chat/media/useZoomPan";
 
 interface MediaViewerProps {
   items: ChatMediaItem[];
@@ -36,9 +37,10 @@ const SWIPE_MIN_PX = 60;
  * size="large"`) showing one image or video at a time and stepping through
  * every one of the message it came from — arrows, the ← → keys, a swipe on
  * touch, or the strip of thumbnails along the bottom. The header band names
- * the file and holds what to do with it: its own pixels (an image fits the
- * stage, and a click or the magnifier shows it 1:1, scrollable, which is
- * what reading a simulator capture takes), copy it to the clipboard
+ * the file and holds what to do with it: zoom (an image fits the stage, and
+ * a pinch — fingers or trackpad —, ctrl+wheel, a click or a double tap, the
+ * + − keys or the zoom buttons take it as far as 800%, dragged around once
+ * zoomed: what reading a simulator capture takes), copy it to the clipboard
  * (an image only: no webview's clipboard takes a video), download it. A
  * video plays with the platform's own controls.
  *
@@ -56,7 +58,6 @@ export function MediaViewer({ items, index, source, open, onIndexChange, onClose
   // On iOS a swipe or the strip turns the page, and the arrows would only
   // take width from the picture.
   const arrows = many && !isIOS();
-  const [zoomed, setZoomed] = useState(false);
   // What the last copy did, for the file it copied: the button says so
   // for a moment.
   const [copyResult, setCopyResult] = useState<{ path: string; outcome: "copied" | "failed" } | null>(null);
@@ -68,14 +69,22 @@ export function MediaViewer({ items, index, source, open, onIndexChange, onClose
   const markFailed = useCallback(() => setFailedPath(item.path), [item.path]);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => setZoomed(false), [item.path]);
-  useEffect(() => () => window.clearTimeout(copyResultTimer.current), []);
+  const select = useCallback(
+    (next: number): void => {
+      if (next < 0 || next >= items.length || next === current) return;
+      setStep(next > current ? "next" : "prev");
+      onIndexChange(next);
+    },
+    [items.length, current, onIndexChange],
+  );
 
-  function select(next: number): void {
-    if (next < 0 || next >= items.length || next === current) return;
-    setStep(next > current ? "next" : "prev");
-    onIndexChange(next);
-  }
+  // An image that loaded: what zooming and copying act on. A video has
+  // nothing to copy (no webview's clipboard takes one), and neither has a
+  // file that couldn't be loaded, whose path the stage already shows.
+  const isPicture = item.kind === "image" && !failed;
+  const onSwipe = useCallback((delta: number) => select(current + delta), [select, current]);
+  const zoom = useZoomPan({ fileKey: item.path, enabled: isPicture, onSwipe });
+  useEffect(() => () => window.clearTimeout(copyResultTimer.current), []);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     // A focused video seeks with the arrows.
@@ -86,13 +95,18 @@ export function MediaViewer({ items, index, source, open, onIndexChange, onClose
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
       select(current + 1);
+    } else if (isPicture && (event.key === "+" || event.key === "=")) {
+      // With ctrl/cmd too: the webview's own page zoom has nothing to do here.
+      event.preventDefault();
+      zoom.zoomIn();
+    } else if (isPicture && (event.key === "-" || event.key === "_")) {
+      event.preventDefault();
+      zoom.zoomOut();
+    } else if (isPicture && event.key === "0") {
+      event.preventDefault();
+      zoom.fit();
     }
   }
-
-  // An image that loaded: what zooming and copying act on. A video has
-  // nothing to copy (no webview's clipboard takes one), and neither has a
-  // file that couldn't be loaded, whose path the stage already shows.
-  const isPicture = item.kind === "image" && !failed;
 
   function copyImage(): void {
     const { path } = item;
@@ -142,11 +156,7 @@ export function MediaViewer({ items, index, source, open, onIndexChange, onClose
                   {copy.counter.replace("{current}", String(current + 1)).replace("{total}", String(items.length))}
                 </span>
               )}
-              {isPicture && (
-                <HeaderAction label={zoomed ? copy.fitToScreen : copy.actualSize} pressed={zoomed} onClick={() => setZoomed((value) => !value)} onEscape={onClose}>
-                  {zoomed ? <ZoomOut className="size-3.5" /> : <ZoomIn className="size-3.5" />}
-                </HeaderAction>
-              )}
+              {isPicture && <ZoomControls zoom={zoom} onEscape={onClose} />}
               {isPicture && (
                 <HeaderAction label={copyLabel} onClick={copyImage} onEscape={onClose}>
                   {copyOutcome === "copied" ? (
@@ -186,9 +196,8 @@ export function MediaViewer({ items, index, source, open, onIndexChange, onClose
             item={item}
             source={source}
             step={step}
-            zoomed={zoomed}
-            onToggleZoom={() => setZoomed((value) => !value)}
-            onSwipe={(delta) => select(current + delta)}
+            zoom={zoom}
+            onSwipe={onSwipe}
             onFailed={markFailed}
           />
           {arrows && (
@@ -214,11 +223,11 @@ interface ControlProps {
 }
 
 /** A control in the header band, named by its tooltip as well as its label. */
-function HeaderAction({ label, pressed, onClick, onEscape, children }: ControlProps & { pressed?: boolean }) {
+function HeaderAction({ label, pressed, wide, onClick, onEscape, children }: ControlProps & { pressed?: boolean; wide?: boolean }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} onClick={onClick}>
+        <Button variant="ghost" size={wide ? "sm" : "icon-sm"} className={wide ? "px-1.5" : undefined} aria-label={label} aria-pressed={pressed} onClick={onClick}>
           {children}
         </Button>
       </TooltipTrigger>
@@ -249,21 +258,46 @@ function StepButton({ label, shortcut, disabled, onClick, onEscape, children }: 
   );
 }
 
+/** Zoom out, the level (fitted ↔ its own pixels), zoom in. A phone pinches
+ * and double-taps instead, and keeps the band's width for the title. */
+function ZoomControls({ zoom, onEscape }: { zoom: ZoomPan; onEscape: () => void }) {
+  const copy = useDict().chat.media.viewer;
+  const percent = zoom.view ? Math.round(zoom.view.scale * 100) : 100;
+  const steps = !isIOS();
+  return (
+    <>
+      {steps && (
+        <HeaderAction label={copy.zoomOut} onClick={zoom.zoomOut} onEscape={onEscape}>
+          <ZoomOut className="size-3.5" />
+        </HeaderAction>
+      )}
+      <HeaderAction label={zoom.fitted ? copy.actualSize : copy.fitToScreen} pressed={!zoom.fitted} onClick={zoom.toggle} onEscape={onEscape} wide>
+        <span className="min-w-[4ch] font-mono text-[11px] tabular-nums">{percent}%</span>
+      </HeaderAction>
+      {steps && (
+        <HeaderAction label={copy.zoomIn} onClick={zoom.zoomIn} onEscape={onEscape}>
+          <ZoomIn className="size-3.5" />
+        </HeaderAction>
+      )}
+    </>
+  );
+}
+
 interface MediaStageProps {
   item: ChatMediaItem;
   source: ChatMediaSource;
   /** How the viewer got here, if by moving: the file slides in from that side. */
   step: Step | null;
-  zoomed: boolean;
-  onToggleZoom: () => void;
+  zoom: ZoomPan;
   onSwipe: (delta: number) => void;
   onFailed: () => void;
 }
 
-/** The current file, fitted or at its own size. Keyed by path at the call
+/** The current file: a picture laid out by `zoom` (fitted until a gesture
+ * says otherwise), a video with its own controls. Keyed by path at the call
  * site, so moving to another file starts from a clean load state (and plays
  * the step in). */
-function MediaStage({ item, source, step, zoomed, onToggleZoom, onSwipe, onFailed }: MediaStageProps) {
+function MediaStage({ item, source, step, zoom, onSwipe, onFailed }: MediaStageProps) {
   const dict = useDict();
   const copy = dict.chat.media.viewer;
   const media = useMediaSrc(source, item.path);
@@ -271,11 +305,15 @@ function MediaStage({ item, source, step, zoomed, onToggleZoom, onSwipe, onFaile
   const [failed, setFailed] = useState(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const gone = failed || media.failed;
+  const picture = item.kind === "image" && !gone && Boolean(media.src);
 
   useEffect(() => {
     if (gone) onFailed();
   }, [gone, onFailed]);
 
+  // A video's swipe goes by touch events: the pointer ones are cancelled as
+  // soon as the platform claims the touch, which it may on a stage that
+  // leaves its touches alone (`touch-action` stays auto for the controls).
   function onTouchStart(event: TouchEvent<HTMLDivElement>): void {
     const touch = event.touches[0];
     touchStart.current = event.touches.length === 1 && touch ? { x: touch.clientX, y: touch.clientY } : null;
@@ -285,7 +323,7 @@ function MediaStage({ item, source, step, zoomed, onToggleZoom, onSwipe, onFaile
     const start = touchStart.current;
     const touch = event.changedTouches[0];
     touchStart.current = null;
-    if (!start || !touch || zoomed) return;
+    if (!start || !touch) return;
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
     if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy) * 1.5) onSwipe(dx < 0 ? 1 : -1);
@@ -315,15 +353,30 @@ function MediaStage({ item, source, step, zoomed, onToggleZoom, onSwipe, onFaile
       />
     );
   } else {
+    const { view, image } = zoom;
     content = (
       <img
         src={media.src}
         alt={item.alt ?? ""}
         draggable={false}
-        // The tiles' hairline: on a light theme a light capture would
-        // otherwise have no edge against the stage.
-        className={cn("m-auto border border-border", zoomed ? "max-w-none cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain")}
-        onClick={onToggleZoom}
+        data-zoom={view ? Math.round(view.scale * 100) : undefined}
+        // Laid out at its zoomed size rather than scaled by a transform: the
+        // browser resamples from the file at every level, so text stays
+        // sharp, and the tiles' hairline (which gives a light capture an
+        // edge on a light theme) stays one pixel.
+        className={cn("absolute top-0 left-0 max-w-none border border-border", !(view && image) && "invisible")}
+        style={
+          view && image
+            ? {
+                width: view.scale * image.width,
+                height: view.scale * image.height,
+                transform: `translate(${view.x}px, ${view.y}px)`,
+                // Past 2× the pixels themselves are what is being read.
+                imageRendering: view.scale > 2 ? "pixelated" : undefined,
+              }
+            : undefined
+        }
+        onLoad={(event) => zoom.setImage({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => setFailed(true)}
       />
     );
@@ -331,10 +384,13 @@ function MediaStage({ item, source, step, zoomed, onToggleZoom, onSwipe, onFaile
 
   return (
     <div
+      ref={picture ? zoom.stageRef : undefined}
       data-media-step={step ?? undefined}
-      className={cn("flex min-h-0 min-w-0 flex-1 p-4", zoomed ? "overflow-auto" : "overflow-hidden")}
-      onTouchStart={onTouchStart}
-      onTouchEnd={onTouchEnd}
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
+        picture ? cn("touch-none", zoom.dragging ? "cursor-grabbing" : zoom.fitted ? "cursor-zoom-in" : "cursor-grab") : "p-4",
+      )}
+      {...(picture ? zoom.stageHandlers : { onTouchStart, onTouchEnd })}
     >
       {content}
     </div>

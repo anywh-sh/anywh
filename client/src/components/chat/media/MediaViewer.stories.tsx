@@ -58,8 +58,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** One file: its caption as the title, no counter, arrows or strip. The
- * magnifier (or a click on the picture) shows it at its own pixels. */
+/** One file: its caption as the title, no counter, arrows or strip. Pinch
+ * (fingers or trackpad), ctrl+wheel, + − or the buttons zoom up to 800%
+ * about the pointer; the level, a click or a double tap goes between
+ * fitted and its own pixels; zoomed in, drag or scroll to move around. */
 export const Image: Story = {
   args: { items: [SCREENS[0]] },
 };
