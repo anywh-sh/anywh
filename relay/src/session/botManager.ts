@@ -296,7 +296,9 @@ export class BotManager implements RoomBots {
     };
     let room: CreateRoomResult;
     try {
-      const model = input.model ?? BOT_DEFAULT_MODEL[typeof input.agentId === "string" ? input.agentId : "claude"];
+      // Only an absent model gets the default: anything else the person sent
+      // (even null) goes to the room, which validates it.
+      const model = input.model === undefined ? BOT_DEFAULT_MODEL[typeof input.agentId === "string" ? input.agentId : "claude"] : input.model;
       room = this.options.rooms.createRoom({ agentId: input.agentId, model, effort: input.effort, permissionMode: input.permissionMode, cwd: input.cwd, title: name, roomId });
     } catch (error) {
       undo();

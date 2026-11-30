@@ -237,6 +237,10 @@ test("a model the person picked for the bot is kept", () => {
   assert.equal(createdRooms(["claude"], { model: "opus" }).model, "opus");
 });
 
+test("a null model is passed through for the room to refuse, not replaced by the default", () => {
+  assert.equal(createdRooms(["claude"], { model: null }).model, null);
+});
+
 test("a runtime without a bot default keeps its CLI's own", () => {
   assert.equal(createdRooms(["claude", "codex"], { agentId: "codex" }).model, undefined);
 });
