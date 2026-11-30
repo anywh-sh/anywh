@@ -820,7 +820,8 @@ wss.on("connection", (socket: WebSocket, request) => {
       (agentId) => sessionManager.setAgent(sessionId, agentId),
       (mention) => {
         void botManager.mentionFromSession({ sessionId, text: mention.text, target: mention.bot }).then((result) => {
-          if (!result.ok) socket.send(JSON.stringify({ type: "mention_error", bot: mention.bot.botId, error: result.error }));
+          // Shown in the conversation like any other error of the relay.
+          if (!result.ok) socket.send(JSON.stringify({ type: "agent_event", event: { type: "error", message: `Could not hand this to the bot: ${result.error}.` } }));
         });
       },
     );
