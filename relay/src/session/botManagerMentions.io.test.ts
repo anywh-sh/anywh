@@ -242,3 +242,16 @@ test("a send whose reply never came frees its session after ten minutes, not bef
     assert.equal((await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "again" }))!.isError, false);
   });
 });
+
+test("a single-use control approval is not spent by a send that is refused", async () => {
+  await withMentions(async ({ manager, store }) => {
+    await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "first" });
+    manager.decideAccess("rev", store.get("rev")!.accessRequests![0].id, "always");
+    await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "first" });
+    // Open send now; a lasting grant is not what is under test, so swap it for a single-use one.
+    store.update("rev", (bot) => ({ ...bot, sessionAccess: [{ profileId: "work", sessionId: "other", level: "control", at: 1, once: true }] }));
+    const refused = await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "second" });
+    assert.match(refused!.text, /wait for its reply/);
+    assert.equal(store.get("rev")!.sessionAccess?.length, 1, "the approval is still there");
+  });
+});

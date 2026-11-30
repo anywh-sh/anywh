@@ -786,11 +786,18 @@ export class BotManager implements RoomBots {
     return false;
   }
 
+  /** Why the bot may not send one more message now, if so; records nothing. */
+  private sendLimit(bot: BotRecord): string | undefined {
+    if (sendWindow(this.sends.get(bot.id) ?? [], this.now()).allowed) return undefined;
+    return `You already sent ${BOT_PEER_SENDS_PER_HOUR} messages to other bots in the last hour (the limit); try again later or ask the person.`;
+  }
+
+  /** Counts one message against the sender's hourly limit, or says why not. */
   private takeSend(bot: BotRecord): string | undefined {
+    const limited = this.sendLimit(bot);
+    if (limited) return limited;
     const now = this.now();
-    const window = sendWindow(this.sends.get(bot.id) ?? [], now);
-    if (!window.allowed) return `You already sent ${BOT_PEER_SENDS_PER_HOUR} messages to other bots in the last hour (the limit); try again later or ask the person.`;
-    this.sends.set(bot.id, [...window.recent, now]);
+    this.sends.set(bot.id, [...sendWindow(this.sends.get(bot.id) ?? [], now).recent, now]);
     return undefined;
   }
 
@@ -993,10 +1000,14 @@ export class BotManager implements RoomBots {
     if (!found.ok) return fail((await this.stoppedProfileError(parsed.value.session)) ?? found.error);
     const row = found.value;
     const ref = sessionRef(row);
-    const gated = this.gateSession(bot, { profileId: row.profileId, sessionId: row.sessionId, title: row.title }, "control");
-    if (gated) return gated;
+    // What would refuse the send anyway comes before the consent gate: a
+    // single-use approval must not be spent by a send that never goes.
     const pair = `${bot.id}>${ref}`;
     if (this.sendIsOpen(pair)) return fail(`You already sent something to "${row.title}"; wait for its reply first.`);
+    const limit = this.sendLimit(bot);
+    if (limit) return fail(limit);
+    const gated = this.gateSession(bot, { profileId: row.profileId, sessionId: row.sessionId, title: row.title }, "control");
+    if (gated) return gated;
     const limited = this.takeSend(bot);
     if (limited) return fail(limited);
     this.openSends.set(pair, this.now());
