@@ -255,6 +255,12 @@ export class SessionManager {
     return this.backgroundJobs.readLiveLogTail(sessionId, jobId);
   }
 
+  /** The events of a session this relay knows, `undefined` for one it does not. */
+  async readEvents(id: string): Promise<AgentEvent[] | undefined> {
+    if (!this.sessionStore.has(id)) return undefined;
+    return this.getOrCreate(id).readEvents();
+  }
+
   listTitled(): TitledSession[] {
     const isBot = this.rooms.isBot;
     return isBot ? this.sessionStore.listTitled().filter((session) => !isBot(session.id)) : this.sessionStore.listTitled();

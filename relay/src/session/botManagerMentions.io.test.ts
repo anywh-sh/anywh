@@ -47,7 +47,29 @@ async function withMentions(run: (ctx: { manager: BotManager; store: BotStore; t
     files: { readSoul: () => "", remove: () => undefined } as never,
     sessionStore: { getAgentId: () => "claude", listRoomMembers: () => [], getPendingChoice: () => undefined, getPendingApproval: () => undefined, getRoom: () => undefined, getTitle: (id: string) => (id === "sess-1" ? "Android gaps" : null) } as never,
     rooms: { agentState: () => undefined, stopAgent: () => Promise.resolve({ ok: true }) } as never,
-    sessions: { getOrCreate: session, peek: session, renameTitle: () => true, deleteSession: () => true },
+    sessions: {
+      getOrCreate: session,
+      peek: session,
+      renameTitle: () => true,
+      deleteSession: () => true,
+      listTitled: () => [
+        { id: "sess-1", title: "Android gaps", lastActiveAt: 20 },
+        { id: "other", title: "Release notes", lastActiveAt: 10 },
+        { id: "dup-a", title: "Same", lastActiveAt: 5 },
+        { id: "dup-b", title: "same", lastActiveAt: 4 },
+      ],
+      readEvents: (id: string) =>
+        Promise.resolve(
+          id === "gone"
+            ? undefined
+            : ([
+                { type: "user_message", text: "hello" },
+                { type: "text", text: "hi there" },
+                { type: "tool_started", name: "Read", kind: "read", input: {} },
+                { type: "user_message", text: "[anywh-bot] x", synthetic: "bot_note" },
+              ] as never),
+        ),
+    },
     profile: () => Promise.resolve({ id: "work", label: "Work" }),
     runtimes: () => ["claude"],
     hostConnected: () => true,
@@ -149,5 +171,61 @@ test("access: a request waits for the person, a decision reaches the bot as a tu
     assert.equal(store.get("rev")!.sessionAccess?.length ?? 0, 0);
     assert.equal(manager.decideAccess("rev", "nope", "always").ok, false);
     return Promise.resolve();
+  });
+});
+
+const ref = (id: string): string => `work/${id}`;
+
+test("session_list shows titles for free, with the access the bot holds", async () => {
+  await withMentions(async ({ manager, store, turns }) => {
+    await manager.mentionFromSession({ sessionId: "sess-1", text: "go", target });
+    turns[0].settle({ silenced: false, failed: false, reply: "brief" });
+    const listed = JSON.parse((await manager.callTool("room-rev", "session_list", {}))!.text) as { sessions: { ref: string; title: string; access: string }[] };
+    assert.deepEqual(listed.sessions.slice(0, 2).map((row) => [row.ref, row.access]), [[ref("sess-1"), "read"], [ref("other"), "none"]]);
+    const filtered = JSON.parse((await manager.callTool("room-rev", "session_list", { query: "RELEASE" }))!.text) as { sessions: unknown[] };
+    assert.equal(filtered.sessions.length, 1);
+    assert.equal(store.get("rev")!.accessRequests, undefined, "listing never asks for consent");
+  });
+});
+
+test("session_read asks the first time, then reads the person's words, the agent's and one line per tool, not the relay's own turns", async () => {
+  await withMentions(async ({ manager, store }) => {
+    const first = await manager.callTool("room-rev", "session_read", { session: "Release notes" });
+    assert.match(first!.text, /Access requested/);
+    manager.decideAccess("rev", store.get("rev")!.accessRequests![0].id, "once");
+    const read = await manager.callTool("room-rev", "session_read", { session: ref("other") });
+    assert.equal(read!.isError, false);
+    assert.match(read!.text, /\[person\] hello\n\n\[agent\] hi there\n\n\[tool: Read\]$/);
+    assert.doesNotMatch(read!.text, /anywh-bot/);
+    assert.match((await manager.callTool("room-rev", "session_read", { session: ref("other") }))!.text, /Access requested/, "once was spent");
+    assert.equal((await manager.callTool("room-rev", "session_read", { session: "Same" }))!.isError, true, "an ambiguous title is refused");
+    assert.equal((await manager.callTool("room-rev", "session_read", { session: "Nothing" }))!.isError, true);
+  });
+});
+
+test("session_send needs control, runs a turn in the target and brings the reply back; one open send per session; failure says why", async () => {
+  await withMentions(async ({ manager, store, turns }) => {
+    assert.match((await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "ship it" }))!.text, /Access requested/);
+    const request = store.get("rev")!.accessRequests![0];
+    assert.equal(request.level, "control");
+    manager.decideAccess("rev", request.id, "always");
+    turns.length = 0;
+
+    const sent = await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "ship it" });
+    assert.equal(sent!.isError, false);
+    assert.equal(turns.length, 1);
+    assert.equal(turns[0].roomId, "other");
+    assert.deepEqual(botTurnKind(turns[0].text), { kind: "bot_note", label: "bot_send:Reviewer" });
+    assert.match(turns[0].text, /ship it/);
+    assert.equal((await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "again" }))!.isError, true);
+
+    turns[0].settle({ silenced: false, failed: false, reply: "Done, v1 shipped." });
+    assert.equal(turns[1].roomId, "room-rev");
+    assert.deepEqual(botTurnKind(turns[1].text), { kind: "bot_note", label: "session_reply:Release notes" });
+    assert.match(turns[1].text, /<session_reply>\nDone, v1 shipped\.\n<\/session_reply>/);
+
+    await manager.callTool("room-rev", "session_send", { session: "Release notes", message: "and now" });
+    turns.at(-1)!.settle({ silenced: false, failed: true });
+    assert.deepEqual(botTurnKind(turns.at(-1)!.text), { kind: "bot_note", label: "session_noanswer:Release notes" });
   });
 });

@@ -1295,6 +1295,13 @@ export class SharedSession implements SessionDriverHost {
     return this.history.length === 0 && !this.historyCleared && this.driver.getSessionId() !== undefined && this.driver.readHistory !== undefined;
   }
 
+  /** The conversation so far, read from the agent's own log when the relay
+   * has not looked at it yet, for a bot that reads this session. */
+  async readEvents(): Promise<AgentEvent[]> {
+    await this.ensureHistoryLoaded();
+    return this.history.flatMap((message) => (message.type === "agent_event" ? [message.event] : []));
+  }
+
   private async loadHistory(): Promise<void> {
     let events: AgentEvent[];
     try {

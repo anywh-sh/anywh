@@ -18,7 +18,7 @@ import { MEMORY_KINDS, MEMORY_LINE_MAX, SOUL_MAX, type MemoryKind } from "./botF
 import { ROOM_MAX_LIVE_AGENTS } from "./room.js";
 import { BOT_TURN_PREFIX } from "../protocol/botTurns.js";
 import { BOT_PEER_INSTRUCTIONS, BOT_PEER_TOOLS } from "./botPeers.js";
-import { BOT_SESSION_INSTRUCTIONS } from "./botSessions.js";
+import { BOT_SESSION_INSTRUCTIONS, BOT_SESSION_TOOLS } from "./botSessions.js";
 import { DELEGATE_TOOL, MESSAGE_AGENT_TOOL, ROOM_MCP_SERVER_NAME, ROOM_STATUS_TOOL, STOP_AGENT_TOOL, type Parsed } from "./roomTools.js";
 
 /** `delegate`, plus the task the worker is for. */
@@ -166,6 +166,7 @@ export const BOT_TOOLS: readonly RoomToolSpec[] = [
   SCHEDULE_UPDATE_TOOL,
   SCHEDULE_REMOVE_TOOL,
   ...BOT_PEER_TOOLS,
+  ...BOT_SESSION_TOOLS,
 ];
 
 /** Names the bot's own tools answer to (beside the room's). */
