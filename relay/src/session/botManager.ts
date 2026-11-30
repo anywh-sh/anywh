@@ -67,6 +67,14 @@ import type { BotTurnOutcome } from "./sharedSession.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The model a bot starts on when the person picked none. A bot orchestrates
+ * and answers small things itself, and a schedule runs it unattended again
+ * and again, so it starts on the mid-tier family rather than on whatever the
+ * CLI defaults to for the account (Opus on some plans). The alias is the
+ * CLI's own and moves with each release. A runtime not listed keeps its CLI's
+ * default. */
+const BOT_DEFAULT_MODEL: Readonly<Record<string, string>> = { claude: "sonnet" };
+
 const ok = (text: string): RoomToolResult => ({ text, isError: false });
 /** Whether `stopAgent` stopped it (it answers `{ ok }`; anything else is not). */
 const isStopped = (result: unknown): boolean => typeof result === "object" && result !== null && (result as { ok?: unknown }).ok === true;
@@ -288,7 +296,10 @@ export class BotManager implements RoomBots {
     };
     let room: CreateRoomResult;
     try {
-      room = this.options.rooms.createRoom({ agentId: input.agentId, model: input.model, effort: input.effort, permissionMode: input.permissionMode, cwd: input.cwd, title: name, roomId });
+      // Only an absent model gets the default: anything else the person sent
+      // (even null) goes to the room, which validates it.
+      const model = input.model === undefined ? BOT_DEFAULT_MODEL[typeof input.agentId === "string" ? input.agentId : "claude"] : input.model;
+      room = this.options.rooms.createRoom({ agentId: input.agentId, model, effort: input.effort, permissionMode: input.permissionMode, cwd: input.cwd, title: name, roomId });
     } catch (error) {
       undo();
       throw error;

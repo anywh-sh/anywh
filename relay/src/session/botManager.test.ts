@@ -204,6 +204,47 @@ test("reopening a closed task is refused at the open-task limit, as creating one
   await check;
 });
 
+/** A manager that only records what its bots' rooms are asked to start. */
+function createdRooms(runtimes: string[], input: Record<string, unknown>): Record<string, unknown> {
+  const dir = mkdtempSync(join(tmpdir(), "anywh-botmanager-"));
+  try {
+    const asked: Record<string, unknown>[] = [];
+    const session: BotSession = { submitBotTurn: () => {}, isBusy: () => false, isAnyoneLooking: () => false };
+    const manager = new BotManager({
+      store: new BotStore(join(dir, "p-bots.json")),
+      files: { create: () => {}, remove: () => {} } as never,
+      sessionStore: { getAgentId: () => "claude", listRoomMembers: () => [], getPendingChoice: () => undefined, getPendingApproval: () => undefined, getRoom: () => undefined, getTitle: () => null } as never,
+      rooms: { agentState: () => undefined, createRoom: (room: Record<string, unknown>) => (asked.push(room), { ok: true, roomId: room.roomId }) } as never,
+      sessions: { getOrCreate: () => session, peek: () => session, renameTitle: () => true, deleteSession: () => true },
+      runtimes: () => runtimes,
+      hostConnected: () => true,
+      setTimer: () => () => {},
+    });
+    manager.create({ name: "Lembrete", soul: "I remind.", ...input });
+    assert.equal(asked.length, 1);
+    return asked[0];
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a Claude bot created without a model starts on Sonnet, not on the account's default", () => {
+  assert.equal(createdRooms(["claude"], {}).model, "sonnet");
+  assert.equal(createdRooms(["claude"], { agentId: "claude" }).model, "sonnet");
+});
+
+test("a model the person picked for the bot is kept", () => {
+  assert.equal(createdRooms(["claude"], { model: "opus" }).model, "opus");
+});
+
+test("a null model is passed through for the room to refuse, not replaced by the default", () => {
+  assert.equal(createdRooms(["claude"], { model: null }).model, null);
+});
+
+test("a runtime without a bot default keeps its CLI's own", () => {
+  assert.equal(createdRooms(["claude", "codex"], { agentId: "codex" }).model, undefined);
+});
+
 test("a room that throws while a bot is created takes the bot and its files back out", () => {
   const dir = mkdtempSync(join(tmpdir(), "anywh-botmanager-"));
   try {
