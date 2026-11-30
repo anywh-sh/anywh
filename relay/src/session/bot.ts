@@ -140,6 +140,30 @@ export function defaultMascot(name: string): BotMascot {
   return { character, tone: BOT_CHARACTER_TONES[character] };
 }
 
+/** What a bot may do with a session of the person's: read it, or read it and
+ * send into it (`control` includes `read`). */
+export type SessionAccessLevel = "read" | "control";
+
+/** The person said yes. `once`: good for one call, then gone. */
+export interface SessionAccessGrant {
+  profileId: string;
+  sessionId: string;
+  level: SessionAccessLevel;
+  at: number;
+  once?: true;
+}
+
+/** The bot asked for access and the person has not decided yet. */
+export interface SessionAccessRequest {
+  id: string;
+  profileId: string;
+  sessionId: string;
+  /** The session's title when it asked, for the card. */
+  title: string;
+  level: SessionAccessLevel;
+  at: number;
+}
+
 export interface BotRecord {
   id: string;
   name: string;
@@ -160,6 +184,10 @@ export interface BotRecord {
   nextTaskN: number;
   tasks: BotTask[];
   schedules: BotSchedule[];
+  /** Sessions it may read or control, per the person. */
+  sessionAccess?: SessionAccessGrant[];
+  /** Access it asked for and waits on, until the person decides. */
+  accessRequests?: SessionAccessRequest[];
 }
 
 export const BOT_NAME_MAX = 40;
@@ -209,6 +237,18 @@ function isOrigin(value: unknown): value is BotTaskOrigin {
     return isRecord(session) && typeof session.profileId === "string" && session.profileId !== "" && typeof session.sessionId === "string" && session.sessionId !== "" && typeof session.title === "string";
   }
   return typeof value.botId === "string" && value.botId !== "" && (value.taskN === undefined || (Number.isInteger(value.taskN) && (value.taskN as number) > 0));
+}
+
+function isAccessLevel(value: unknown): value is SessionAccessLevel {
+  return value === "read" || value === "control";
+}
+
+function isGrant(value: unknown): value is SessionAccessGrant {
+  return isRecord(value) && typeof value.profileId === "string" && value.profileId !== "" && typeof value.sessionId === "string" && value.sessionId !== "" && isAccessLevel(value.level) && isTimestamp(value.at) && (value.once === undefined || value.once === true);
+}
+
+function isAccessRequest(value: unknown): value is SessionAccessRequest {
+  return isRecord(value) && typeof value.id === "string" && value.id !== "" && typeof value.profileId === "string" && value.profileId !== "" && typeof value.sessionId === "string" && value.sessionId !== "" && typeof value.title === "string" && isAccessLevel(value.level) && isTimestamp(value.at);
 }
 
 function isTask(value: unknown): value is BotTask {
@@ -267,7 +307,9 @@ export function isBotRecord(value: unknown): value is BotRecord {
     Array.isArray(value.tasks) &&
     value.tasks.every(isTask) &&
     Array.isArray(value.schedules) &&
-    value.schedules.every(isSchedule)
+    value.schedules.every(isSchedule) &&
+    (value.sessionAccess === undefined || (Array.isArray(value.sessionAccess) && value.sessionAccess.every(isGrant))) &&
+    (value.accessRequests === undefined || (Array.isArray(value.accessRequests) && value.accessRequests.every(isAccessRequest)))
   );
 }
 

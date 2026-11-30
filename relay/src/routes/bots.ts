@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http";
 import { readJsonBody } from "../protocol/httpBody.js";
 import type { RouteHandler } from "./context.js";
 import { MEMORY_LINE_MAX } from "../session/botFiles.js";
+import { isAccessDecision } from "../session/botSessions.js";
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
@@ -36,6 +37,8 @@ function decode(segment: string): string | undefined {
  *   DELETE /bots/:id/memory/:index      removes it
  *   POST   /bots/:id/tasks/:n/answer    `{ answer }` to the task's open question
  *   POST   /bots/:id/tasks/:n/cancel    cancels the task
+ *   POST   /bots/:id/access/:requestId  `{ decision: always|once|deny }` to a request to read or control a session
+ *   DELETE /bots/:id/access/:profileId/:sessionId  takes the access to that session back
  *   PATCH  /bots/:id/schedules/:sid     `{ paused }`
  *   DELETE /bots/:id/schedules/:sid     removes it
  *   POST   /bots/:id/schedules/:sid/run runs it now
@@ -143,6 +146,27 @@ export const handleBotRoutes: RouteHandler = async (req, res, ctx) => {
     if (!result.ok) send(res, result.status, { error: result.error });
     else send(res, 200, { ok: true });
     return true;
+  }
+
+  if (kind === "access" && key !== undefined) {
+    if (req.method === "POST" && action === undefined) {
+      const input = await body();
+      if (!input) return true;
+      if (!isAccessDecision(input.decision)) {
+        send(res, 400, { error: "decision must be always, once or deny" });
+        return true;
+      }
+      const decided = bots.decideAccess(id, key, input.decision);
+      if (!decided.ok) send(res, decided.status, { error: decided.error });
+      else send(res, 200, { ok: true });
+      return true;
+    }
+    if (req.method === "DELETE" && action !== undefined) {
+      const revoked = bots.revokeAccess(id, key, action);
+      if (!revoked.ok) send(res, revoked.status, { error: revoked.error });
+      else send(res, 200, { ok: true });
+      return true;
+    }
   }
 
   if (kind === "schedules" && key !== undefined) {

@@ -108,3 +108,46 @@ test("a mention of a missing, paused or other-profile bot is refused before any 
     assert.equal(turns.length, 0);
   });
 });
+
+test("a mention lets the bot read that session, and nothing else", async () => {
+  await withMentions(async ({ manager, store, turns }) => {
+    await manager.mentionFromSession({ sessionId: "sess-1", text: "do it", target });
+    turns[0].settle({ silenced: false, failed: false, reply: "brief" });
+    const bot = store.get("rev")!;
+    assert.equal(manager.gateSession(bot, { profileId: "work", sessionId: "sess-1", title: "Android gaps" }, "read"), undefined);
+    assert.equal(manager.gateSession(store.get("rev")!, { profileId: "work", sessionId: "sess-1", title: "Android gaps" }, "control")?.isError, false, "control is asked for");
+    assert.equal(store.get("rev")!.accessRequests?.length, 1);
+  });
+});
+
+test("access: a request waits for the person, a decision reaches the bot as a turn, once is spent by one call, revoking cuts it", async () => {
+  await withMentions(({ manager, store, turns }) => {
+    const other = { profileId: "work", sessionId: "other", title: "Other" };
+    const asked = manager.gateSession(store.get("rev")!, other, "read");
+    assert.match(asked!.text, /Access requested/);
+    assert.equal(manager.gateSession(store.get("rev")!, other, "read")!.text, asked!.text);
+    const requests = store.get("rev")!.accessRequests!;
+    assert.equal(requests.length, 1, "asking again does not stack a second request");
+
+    assert.equal(manager.decideAccess("rev", requests[0].id, "once").ok, true);
+    assert.equal(store.get("rev")!.accessRequests!.length, 0);
+    assert.equal(turns.at(-1)!.roomId, "room-rev");
+    assert.deepEqual(botTurnKind(turns.at(-1)!.text), { kind: "bot_note", label: "access:once:read:Other" });
+    assert.equal(manager.gateSession(store.get("rev")!, other, "read"), undefined, "the one call goes through");
+    assert.match(manager.gateSession(store.get("rev")!, other, "read")!.text, /Access requested/, "and the next asks again");
+
+    const again = store.get("rev")!.accessRequests![0];
+    manager.decideAccess("rev", again.id, "always");
+    assert.equal(manager.gateSession(store.get("rev")!, other, "read"), undefined);
+    assert.equal(manager.gateSession(store.get("rev")!, other, "read"), undefined, "always lasts");
+    manager.revokeAccess("rev", "work", "other");
+    assert.match(manager.gateSession(store.get("rev")!, other, "read")!.text, /Access requested/);
+
+    const last = store.get("rev")!.accessRequests![0];
+    manager.decideAccess("rev", last.id, "deny");
+    assert.deepEqual(botTurnKind(turns.at(-1)!.text), { kind: "bot_note", label: "access:denied:read:Other" });
+    assert.equal(store.get("rev")!.sessionAccess?.length ?? 0, 0);
+    assert.equal(manager.decideAccess("rev", "nope", "always").ok, false);
+    return Promise.resolve();
+  });
+});

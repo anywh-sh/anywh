@@ -23,10 +23,14 @@ import {
   type BotSchedule,
   originBot,
   type BotSessionOrigin,
+  type SessionAccessGrant,
+  type SessionAccessLevel,
+  type SessionAccessRequest,
   type BotTask,
   type BotTaskOrigin,
   type BotTaskStatus,
 } from "./bot.js";
+import { ACCESS_REQUESTED_TEXT, BOT_ACCESS_REQUESTS_MAX, accessDecisionLabel, accessDecisionText, pendingRequest, useAccess, withGrant, withoutSession, type AccessDecision } from "./botSessions.js";
 import { cappedBrief, mentionBriefText, mentionFailedText, mentionTaskTitle, sessionHandoffText, type MentionTarget } from "./botSessions.js";
 import { SOUL_MAX, memoryForPrompt, type BotFiles, type MemoryLine } from "./botFiles.js";
 import {
@@ -224,6 +228,9 @@ export interface BotView extends BotSummary {
   conversationNeedsYou: boolean;
   tasks: BotTaskView[];
   schedules: BotScheduleView[];
+  /** Sessions it may read or control, and the requests waiting on the person. */
+  sessionAccess: Array<SessionAccessGrant & { title: string | null }>;
+  accessRequests: SessionAccessRequest[];
 }
 
 function defaultTimer(fn: () => void, ms: number): () => void {
@@ -833,12 +840,67 @@ export class BotManager implements RoomBots {
       ...current,
       nextTaskN: current.nextTaskN + 1,
       tasks: [...current.tasks, { n, title, status: "planned", workerIds: [], from: { session: origin }, notes: [{ text: brief, at }], createdAt: at, updatedAt: at }],
+      // Mentioning a bot in a session lets it read that session.
+      sessionAccess: withGrant(current.sessionAccess, { profileId: origin.profileId, sessionId: origin.sessionId, level: "read", at }),
     }));
     this.options.sessions.getOrCreate(bot.roomId).submitBotTurn(sessionHandoffText({ title: origin.title, profileLabel }, n, title, brief), {
       kind: "bot_note",
       label: `session_handoff:${n}:${origin.title}`,
       onSettled: (outcome) => this.turnSettled(botId, outcome),
     });
+  }
+
+  // ------------------------------------------------------------ access
+
+  /** What a session tool calls before it touches a session of the person's:
+   * `undefined` when the bot may (a single-use grant is spent here), or the
+   * tool's answer when it may not: access is requested from the person (once
+   * per bot × session × level) and the tool must not wait for it. */
+  gateSession(bot: BotRecord, session: { profileId: string; sessionId: string; title: string }, level: SessionAccessLevel): RoomToolResult | undefined {
+    const used = useAccess(bot.sessionAccess, session, level);
+    if (used.allowed) {
+      if (used.grants.length !== (bot.sessionAccess ?? []).length) this.store.update(bot.id, (current) => ({ ...current, sessionAccess: used.grants }));
+      return undefined;
+    }
+    if (pendingRequest(bot.accessRequests, session, level)) return ok(ACCESS_REQUESTED_TEXT);
+    if ((bot.accessRequests ?? []).length >= BOT_ACCESS_REQUESTS_MAX) return fail("Too many access requests wait for the person; end your turn.");
+    const request: SessionAccessRequest = { id: randomUUID(), profileId: session.profileId, sessionId: session.sessionId, title: session.title, level, at: this.now() };
+    this.store.update(bot.id, (current) => ({ ...current, accessRequests: [...(current.accessRequests ?? []), request] }));
+    this.options.notifyPerson?.({
+      roomId: bot.roomId,
+      draft: promptDraft({ title: `${bot.name} · ${session.title}`, kind: "approval", firstQuestion: `${bot.name} wants to ${level === "read" ? "read" : "control"} "${session.title}"` }),
+      watched: this.options.sessions.peek(bot.roomId)?.isAnyoneLooking() ?? false,
+    });
+    return ok(ACCESS_REQUESTED_TEXT);
+  }
+
+  /** The person decides a pending request (the card's three buttons). */
+  decideAccess(id: string, requestId: string, decision: AccessDecision): BotResult<null> {
+    const bot = this.store.get(id);
+    if (!bot) return { ok: false, status: 404, error: "bot not found" };
+    const request = (bot.accessRequests ?? []).find((each) => each.id === requestId);
+    if (!request) return { ok: false, status: 404, error: "that request is not pending" };
+    const at = this.now();
+    this.store.update(id, (current) => {
+      const rest = (current.accessRequests ?? []).filter((each) => each.id !== requestId);
+      const grant: SessionAccessGrant = { profileId: request.profileId, sessionId: request.sessionId, level: request.level, at, ...(decision === "once" ? { once: true as const } : {}) };
+      return { ...current, accessRequests: rest, ...(decision === "deny" ? {} : { sessionAccess: withGrant(current.sessionAccess, grant) }) };
+    });
+    this.options.sessions.getOrCreate(bot.roomId).submitBotTurn(accessDecisionText(decision, request.level, request.title), {
+      kind: "bot_note",
+      label: accessDecisionLabel(decision, request.level, request.title),
+      onSettled: (outcome) => this.turnSettled(id, outcome),
+    });
+    return { ok: true, value: null };
+  }
+
+  /** The person takes back what a bot may do with one session. */
+  revokeAccess(id: string, profileId: string, sessionId: string): BotResult<null> {
+    const bot = this.store.get(id);
+    if (!bot) return { ok: false, status: 404, error: "bot not found" };
+    const target = { profileId, sessionId };
+    this.store.update(id, (current) => ({ ...current, sessionAccess: withoutSession(current.sessionAccess, target), accessRequests: (current.accessRequests ?? []).filter((each) => !(each.profileId === profileId && each.sessionId === sessionId)) }));
+    return { ok: true, value: null };
   }
 
   private botHandoff(bot: BotRecord, args: unknown): RoomToolResult {
@@ -1237,7 +1299,9 @@ export class BotManager implements RoomBots {
     if (!bot) return undefined;
     return {
       ...this.summary(bot),
-      conversationNeedsYou: this.awaitsPerson(bot.roomId),
+      conversationNeedsYou: this.awaitsPerson(bot.roomId) || (bot.accessRequests ?? []).length > 0,
+      sessionAccess: (bot.sessionAccess ?? []).map((grant) => ({ ...grant, title: this.options.sessionStore.getTitle(grant.sessionId) })),
+      accessRequests: bot.accessRequests ?? [],
       tasks: bot.tasks.map((task) => this.taskView(task)),
       schedules: bot.schedules.map((schedule) => ({
         id: schedule.id,

@@ -46,6 +46,8 @@ export function botTurnKind(text: string): { kind: "bot_schedule" | "bot_note"; 
   if (mention) return { kind: "bot_note", label: `mention:${mention[1]}` };
   const mentionFailed = /^\[anywh-bot\] The brief for bot "([^\n]*)" was not written \([a-z ]+\); nothing was sent\.$/.exec(text);
   if (mentionFailed) return { kind: "bot_note", label: `mention_failed:${mentionFailed[1]}` };
+  const access = /^\[anywh-bot\] The person (allowed once|allowed|denied) (read|control) of session "([^\n]*)"\.$/.exec(text);
+  if (access) return { kind: "bot_note", label: `access:${access[1] === "allowed" ? "granted" : access[1] === "denied" ? "denied" : "once"}:${access[2]}:${access[3]}` };
   const sessionHandoff = /^\[anywh-bot\] Session "([^\n]*)" \([^\n]*\) handed you task #(\d+)\.$/.exec(text.split("\n", 1)[0]);
   if (sessionHandoff) return { kind: "bot_note", label: `session_handoff:${sessionHandoff[2]}:${sessionHandoff[1]}` };
   // The prefix alone is not the relay's: a person may type it.
