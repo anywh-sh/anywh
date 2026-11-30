@@ -52,6 +52,7 @@ import { BotStore, botsPathFor } from "./session/botStore.js";
 import { BotFiles } from "./session/botFiles.js";
 import { BotManager } from "./session/botManager.js";
 import { handleBotRoutes } from "./routes/bots.js";
+import { handlePeerRoutes } from "./routes/peer.js";
 import { ActivityTrail } from "./session/roomActivity.js";
 import { ContextTally } from "./session/roomContextUsage.js";
 import { SessionManager } from "./session/sessionManager.js";
@@ -301,6 +302,7 @@ const botManager = new BotManager({
   sessionStore,
   rooms: roomManager,
   sessions: sessionManager,
+  profiles: async () => (await listProfiles()).map((each) => ({ id: each.id, label: each.label, host: each.host, port: each.port, running: each.running })),
   profile: async () => {
     const own = (await listProfiles()).find((each) => each.port === PORT);
     return own ? { id: own.id, label: own.label } : undefined;
@@ -468,6 +470,7 @@ const routeHandlers: readonly RouteHandler[] = [
   handleAgentCatalogRoutes,
   handleRoomRoutes,
   handleBotRoutes,
+  handlePeerRoutes,
   handlePlanUsageRoutes,
   handleUpdateRoutes,
 ];
