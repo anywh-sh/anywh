@@ -71,6 +71,16 @@ export async function cancelTask(profile: Profile, id: string, n: number): Promi
   await call(profile, `${path(id)}/tasks/${String(n)}/cancel`, { method: "POST" });
 }
 
+/** The person's answer to a bot asking to read or control a session. */
+export async function decideAccess(profile: Profile, id: string, requestId: string, decision: "always" | "once" | "deny"): Promise<void> {
+  await call(profile, `${path(id)}/access/${encodeURIComponent(requestId)}`, { method: "POST", body: { decision } });
+}
+
+/** Takes back what the bot may do with one session. */
+export async function revokeAccess(profile: Profile, id: string, profileId: string, sessionId: string): Promise<void> {
+  await call(profile, `${path(id)}/access/${encodeURIComponent(profileId)}/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+}
+
 export async function setSchedulePaused(profile: Profile, id: string, scheduleId: string, paused: boolean): Promise<void> {
   await call(profile, `${path(id)}/schedules/${encodeURIComponent(scheduleId)}`, { method: "PATCH", body: { paused } });
 }

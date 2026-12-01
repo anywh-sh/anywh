@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookmarkMinus, BookmarkPlus, CalendarClock, CalendarCog, CalendarX, Forward, ListChecks, ListPlus, ListTodo, MessageCircleQuestion, MessagesSquare, Sparkles, Users, Workflow, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, BookOpen, BookmarkMinus, BookmarkPlus, CalendarClock, CalendarCog, CalendarX, Forward, ListChecks, ListPlus, ListTodo, MessageCircleQuestion, MessagesSquare, SendHorizontal, Sparkles, Users, Workflow, type LucideIcon } from "lucide-react";
 import { TextButton } from "@/components/ui/text-button";
 import { useDict } from "@/i18n";
 import { fillTemplate, type BotActivity } from "@/lib/bots/botActivity";
@@ -19,6 +19,8 @@ const ICONS: Record<BotActivity["kind"], LucideIcon> = {
   peers: Users,
   askedBot: MessagesSquare,
   handedOff: Forward,
+  readSession: BookOpen,
+  sentToSession: SendHorizontal,
 };
 
 /**

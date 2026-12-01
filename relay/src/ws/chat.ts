@@ -7,6 +7,8 @@ import {
   isDismissFailedBackgroundJobMessage,
   isEditMessageMessage,
   isLoadOlderHistoryMessage,
+  isMentionBotMessage,
+  type MentionBotMessage,
   isPresenceMessage,
   isRequestContextBreakdownMessage,
   isSetAgentMessage,
@@ -28,7 +30,7 @@ import type { EditMessageError, SharedSession } from "../session/sharedSession.j
  * needs the registry AND the store (`SessionManager.setAgent`), neither of
  * which `SharedSession`/this dispatcher have — `server.ts` closes over
  * both at the one call site that has them. */
-export function dispatchChatMessage(session: SharedSession, socket: WebSocket, parsed: unknown, onSetAgent: (agentId: string) => void): void {
+export function dispatchChatMessage(session: SharedSession, socket: WebSocket, parsed: unknown, onSetAgent: (agentId: string) => void, onMention?: (mention: MentionBotMessage) => void): void {
   if (isStopTurnMessage(parsed)) {
     session.stopTurn();
     return;
@@ -92,6 +94,14 @@ export function dispatchChatMessage(session: SharedSession, socket: WebSocket, p
       return;
     }
     session.editMessage(socket, parsed.fromEnd, parsed.text);
+    return;
+  }
+  if (isMentionBotMessage(parsed)) {
+    if (shuttingDown) {
+      socket.send(JSON.stringify({ type: "agent_event", event: { type: "error", message: "relay reiniciando, tente de novo em instantes" } }));
+      return;
+    }
+    onMention?.(parsed);
     return;
   }
   if (!isUserMessage(parsed)) {

@@ -7,7 +7,7 @@ import { McpPermissionBridge } from "./bridges/permissionBridge.js";
 import { ROOM_BRIDGE_PATH, RoomBridge, roomKeyPathFor } from "./bridges/roomBridge.js";
 import { defaultCwd, profileDataDirs } from "./host/paths.js";
 import { extractPdfText } from "./host/pdfText.js";
-import { ensureSelfRegistered } from "./host/profileRegistry.js";
+import { ensureSelfRegistered, listProfiles } from "./host/profileRegistry.js";
 import { managedByApp } from "./host/profileServices.js";
 import { claudeRuntimeDef } from "./runtimes/defs/claude/index.js";
 import { codexRuntimeDef } from "./runtimes/defs/codex.js";
@@ -52,6 +52,7 @@ import { BotStore, botsPathFor } from "./session/botStore.js";
 import { BotFiles } from "./session/botFiles.js";
 import { BotManager } from "./session/botManager.js";
 import { handleBotRoutes } from "./routes/bots.js";
+import { handlePeerRoutes } from "./routes/peer.js";
 import { ActivityTrail } from "./session/roomActivity.js";
 import { ContextTally } from "./session/roomContextUsage.js";
 import { SessionManager } from "./session/sessionManager.js";
@@ -301,6 +302,11 @@ const botManager = new BotManager({
   sessionStore,
   rooms: roomManager,
   sessions: sessionManager,
+  profiles: async () => (await listProfiles()).map((each) => ({ id: each.id, label: each.label, host: each.host, port: each.port, running: each.running })),
+  profile: async () => {
+    const own = (await listProfiles()).find((each) => each.port === PORT);
+    return own ? { id: own.id, label: own.label } : undefined;
+  },
   runtimes: () => roomRuntimes,
   hostConnected: () => agentHost?.status === "connected",
   // A bot whose agent hit a usage limit waits for that agent's spent window.
@@ -464,6 +470,7 @@ const routeHandlers: readonly RouteHandler[] = [
   handleAgentCatalogRoutes,
   handleRoomRoutes,
   handleBotRoutes,
+  handlePeerRoutes,
   handlePlanUsageRoutes,
   handleUpdateRoutes,
 ];
@@ -806,7 +813,18 @@ wss.on("connection", (socket: WebSocket, request) => {
     } catch {
       return;
     }
-    dispatchChatMessage(session, socket, parsed, (agentId) => sessionManager.setAgent(sessionId, agentId));
+    dispatchChatMessage(
+      session,
+      socket,
+      parsed,
+      (agentId) => sessionManager.setAgent(sessionId, agentId),
+      (mention) => {
+        void botManager.mentionFromSession({ sessionId, text: mention.text, target: mention.bot }).then((result) => {
+          // Shown in the conversation like any other error of the relay.
+          if (!result.ok) socket.send(JSON.stringify({ type: "agent_event", event: { type: "error", message: `Could not hand this to the bot: ${result.error}.` } }));
+        });
+      },
+    );
   });
 
   socket.on("close", () => {

@@ -2111,6 +2111,12 @@ export interface Dictionary {
       from: string;
       /** The bot that handed the task over was deleted since. */
       fromGone: string;
+      /** `{title}`: the session the person mentioned the bot in. */
+      fromSession: string;
+      /** `{title}`, `{profile}`: the same, when it is on another profile. */
+      fromSessionIn: string;
+      /** Opens that session. */
+      openSession: string;
       status: { planned: string; working: string; needs_you: string; done: string; canceled: string };
       worker: { working: string; waiting: string; done: string; failed: string; stopped: string; gone: string };
     };
@@ -2137,6 +2143,8 @@ export interface Dictionary {
       askedBot: string;
       /** `{name}`: the bot handed the task. */
       handedOff: string;
+      readSession: string;
+      sentToSession: string;
     };
     turn: {
       /** `{name}`. */
@@ -2156,6 +2164,36 @@ export interface Dictionary {
       peerHandoff: string;
       /** `{name}`, `{n}`: a task this bot handed over was closed. */
       peerClosed: string;
+      /** `{name}`: in a session, what was passed to a bot the person mentioned. */
+      mention: string;
+      /** `{name}`: the brief for the bot could not be written, so nothing went. */
+      mentionFailed: string;
+      /** `{name}`: in a session, a message a bot sent on the person's behalf. */
+      botSend: string;
+      /** `{title}`, `{n}`: a task a session handed over. */
+      sessionHandoff: string;
+      /** `{title}`: a session's reply to what the bot sent it. */
+      sessionReply: string;
+      /** `{title}`: the session could not reply. */
+      sessionNoAnswer: string;
+      /** `{level}`, `{title}`: what the person decided about a request. */
+      access: { granted: string; once: string; denied: string };
+    };
+    /** The bot asking to read or control a session, and what it may. */
+    access: {
+      /** `{name}`, `{title}`. */
+      requestRead: string;
+      requestControl: string;
+      /** `{profile}`: the profile the session lives on. */
+      inProfile: string;
+      always: string;
+      once: string;
+      deny: string;
+      levels: { read: string; control: string };
+      /** The settings section listing what the bot may read or control. */
+      sectionTitle: string;
+      empty: string;
+      revoke: string;
     };
     /** The mascot picker: the ten characters and eight tones. */
     mascot: {

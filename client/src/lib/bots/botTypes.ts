@@ -22,14 +22,45 @@ export interface BotWorkerView {
   startedAt?: number;
 }
 
+/** The session a task came from, on the profile it lives on. */
+export interface BotSessionOrigin {
+  profileId: string;
+  sessionId: string;
+  title: string;
+}
+
+export type SessionAccessLevel = "read" | "control";
+
+/** What the person allowed the bot to do with one session. `once`: good for one call. */
+export interface SessionAccessGrant {
+  profileId: string;
+  sessionId: string;
+  level: SessionAccessLevel;
+  at: number;
+  once?: true;
+  /** The session's title now, `null` once it is gone. */
+  title: string | null;
+}
+
+/** The bot asked to read or control a session and waits for the person. */
+export interface SessionAccessRequest {
+  id: string;
+  profileId: string;
+  sessionId: string;
+  title: string;
+  level: SessionAccessLevel;
+  at: number;
+}
+
 export interface BotTask {
   n: number;
   title: string;
   status: BotTaskStatus;
   doneMeans?: string;
   question?: BotTaskQuestion;
-  /** Another bot handed it over; `name` is null once that bot is gone. */
-  from?: { botId: string; name: string | null };
+  /** Another bot handed it over (`name` is null once that bot is gone), or a
+   * session the person mentioned the bot in. */
+  from?: { botId: string; name: string | null } | { session: BotSessionOrigin };
   notes: { text: string; at: number }[];
   workers: BotWorkerView[];
   createdAt: number;
@@ -79,6 +110,9 @@ export interface BotSummary {
 /** A bot as its room's channel sends it. */
 export interface BotView extends BotSummary {
   conversationNeedsYou: boolean;
+  /** From a relay recent enough to send them. */
+  sessionAccess?: SessionAccessGrant[];
+  accessRequests?: SessionAccessRequest[];
   tasks: BotTask[];
   schedules: BotSchedule[];
 }

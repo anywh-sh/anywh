@@ -255,6 +255,12 @@ export class SessionManager {
     return this.backgroundJobs.readLiveLogTail(sessionId, jobId);
   }
 
+  /** The events of a session this relay knows, `undefined` for one it does not. */
+  async readEvents(id: string): Promise<AgentEvent[] | undefined> {
+    if (!this.sessionStore.has(id)) return undefined;
+    return this.getOrCreate(id).readEvents();
+  }
+
   listTitled(): TitledSession[] {
     const isBot = this.rooms.isBot;
     return isBot ? this.sessionStore.listTitled().filter((session) => !isBot(session.id)) : this.sessionStore.listTitled();
@@ -604,6 +610,10 @@ export class SessionManager {
         // ends in NO_REPLY and never gets here), and so are a question and a
         // failure.
         if (this.rooms.isBot?.(id) && (draft.kind === "turn_stopped" || (draft.kind === "turn_completed" && turn !== "bot_schedule"))) return;
+        // The same for the relay's own note turns in an ordinary session (the
+        // brief a mention asks for): the person typed the mention, the end of
+        // that turn is not news.
+        if (turn === "bot_note" && (draft.kind === "turn_stopped" || draft.kind === "turn_completed")) return;
         this.onPushNotifiable?.({ ...draft, sessionId: id, ts: Date.now(), watched });
       },
       onEvent: (event) => {

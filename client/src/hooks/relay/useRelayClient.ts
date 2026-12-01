@@ -139,6 +139,8 @@ export interface UseRelayClientResult {
    * update of `onActivity` in ChatPanel). */
   dismissSuggestion: () => void;
   sendMessage: (text: string) => void;
+  /** `@bot` in a session: hands the bot a task, the session's agent writing the brief. */
+  mentionBot: (text: string, bot: { profileId: string; botId: string }) => void;
   stopTurn: () => void;
   setCwd: (path: string) => void;
   setAgent: (agentId: string) => void;
@@ -435,6 +437,9 @@ export function useRelayClient(
     clientRef.current?.setPresence(visible);
   }, []);
 
+  const mentionBot = useCallback((text: string, bot: { profileId: string; botId: string }) => {
+    clientRef.current?.mentionBot(text, bot);
+  }, []);
   const sendMessage = useCallback((text: string) => {
     clientRef.current?.sendMessage(text);
   }, []);
@@ -522,6 +527,7 @@ export function useRelayClient(
     suggestion,
     dismissSuggestion,
     sendMessage,
+    mentionBot,
     stopTurn,
     setPresence,
     setCwd,

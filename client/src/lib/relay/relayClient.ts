@@ -824,6 +824,14 @@ export class RelayClient {
     this.socket.send(JSON.stringify({ type: "user_message", text }));
   }
 
+  /** Hands a bot a task from this session (`@` in the composer): the session's
+   * own agent writes the brief and the relay passes it on. Nothing is shown
+   * here until the relay's note for it arrives. */
+  mentionBot(text: string, bot: { profileId: string; botId: string }): void {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    this.socket.send(JSON.stringify({ type: "mention_bot", text, bot: { profileId: bot.profileId, botId: bot.botId } }));
+  }
+
   stopTurn(): void {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
     this.socket.send(JSON.stringify({ type: "stop_turn" }));

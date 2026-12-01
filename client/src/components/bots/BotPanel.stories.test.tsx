@@ -1,7 +1,7 @@
 import { composeStories } from "@storybook/react-vite";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as stories from "./BotPanel.stories";
 import { en } from "@/i18n/en";
 import { askPanelTask } from "@/lib/bots/botTaskRequest";
@@ -9,10 +9,42 @@ import { askPanelSettings, takePanelSettings } from "@/lib/bots/botSettingsReque
 import { storyBotView } from "@/components/bots/botStoryData";
 
 const copy = en.bots;
-const { Tasks, Empty, Question, Working, HandedOff, HandedOffSenderGone, ConversationWaits, Settings, SettingsEmptyMemory } = composeStories(stories);
+const { Tasks, Empty, Question, Working, HandedOff, HandedOffSenderGone, ConversationWaits, Settings, SettingsEmptyMemory, FromSession, FromSessionOtherProfile, AccessRequests, SettingsWithAccess } = composeStories(stories);
 
 describe("Bot panel stories", () => {
   afterEach(() => act(() => cleanup()));
+
+  it("a task from a session names the session, with a way to open it when it is on this profile", async () => {
+    const onOpenSession = vi.fn();
+    render(<FromSession onOpenSession={onOpenSession} />);
+    expect(screen.getByTestId("bot-task-from")).toHaveTextContent(copy.task.fromSession.replace("{title}", "Android gaps"));
+    await userEvent.click(screen.getByRole("button", { name: copy.task.openSession }));
+    expect(onOpenSession).toHaveBeenCalledWith("s-android", "Android gaps");
+    cleanup();
+    render(<FromSessionOtherProfile />);
+    expect(screen.getByTestId("bot-task-from")).toHaveTextContent(copy.task.fromSessionIn.replace("{title}", "Android gaps").replace("{profile}", "elsewhere"));
+    expect(screen.queryByRole("button", { name: copy.task.openSession })).not.toBeInTheDocument();
+  });
+
+  it("an access request is a card with the level asked and three answers", () => {
+    render(<AccessRequests />);
+    const cards = screen.getAllByTestId("bot-access-card");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toHaveTextContent(copy.access.requestRead.replace("{name}", "Vigia").replace("{title}", "Android gaps"));
+    expect(cards[1]).toHaveTextContent(copy.access.requestControl.replace("{name}", "Vigia").replace("{title}", "Release notes"));
+    for (const label of [copy.access.always, copy.access.once, copy.access.deny]) expect(within(cards[0]).getByRole("button", { name: label })).toBeEnabled();
+  });
+
+  it("the settings list what the bot may read or control, and what was allowed once", () => {
+    render(<SettingsWithAccess />);
+    const rows = screen.getAllByTestId("bot-session-access");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      `Android gaps${copy.access.levels.read}`,
+      `Release notes${copy.access.levels.control}`,
+      `s-once${copy.access.levels.read}${copy.access.once}`,
+    ]);
+    for (const row of rows) expect(within(row).getByRole("button", { name: copy.access.revoke })).toBeEnabled();
+  });
 
   it("Tasks groups by status with what needs the person first, closed ones folded", () => {
     render(<Tasks />);

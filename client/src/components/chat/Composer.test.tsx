@@ -11,6 +11,7 @@ import type { PendingAttachment } from "@/hooks/media/useImageUpload";
 import { LARGE_PASTE_MIN_CHARS, LARGE_PASTE_MIN_LINES } from "@/lib/composer/largePaste";
 import type { Profile } from "@/lib/profiles/profiles";
 import type { ContextUsage, ModelCatalog } from "@/lib/relay/relay-types";
+import type { BotMention, MentionTarget } from "@/lib/composer/mentions";
 
 // AgentPickerButton (mounted inside Composer) fetches /host-info — mocked
 // here the same way FileTree.test.tsx does, so this suite stays about the
@@ -45,11 +46,13 @@ function Harness({
   uploadingImage = false,
   sendBlockedReason,
   onBlockedSend,
+  mentionTargets,
 }: {
+  mentionTargets?: readonly MentionTarget[];
   agentId?: string;
   modelCatalog?: ModelCatalog | null;
   contextUsage?: ContextUsage | null;
-  onSend?: (text: string, images: PendingAttachment[]) => void;
+  onSend?: (text: string, images: PendingAttachment[], mention?: BotMention) => void;
   onAddFiles?: (files: FileList | File[]) => void | Promise<File[]>;
   uploadingImage?: boolean;
   sendBlockedReason?: string;
@@ -65,6 +68,7 @@ function Harness({
       <Composer
         profile={profile}
         onSend={onSend}
+        mentionTargets={mentionTargets}
         turnInFlight={false}
         onStop={vi.fn()}
         pendingImages={[]}
@@ -97,6 +101,90 @@ function Harness({
     </TooltipProvider>
   );
 }
+
+const BOTS: MentionTarget[] = [
+  { profileId: "work", profileLabel: "Work", botId: "rev", name: "Eletrip revisor", mascot: { character: "bip", tone: "sand" } },
+  { profileId: "home", profileLabel: "Home", botId: "rel", name: "Release", mascot: { character: "chip", tone: "rose" } },
+];
+
+describe("Composer @mention", () => {
+  it("@ lists the bots of every profile, filters as you type, and Enter picks instead of sending", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <LocaleProvider>
+        <Harness onSend={onSend} mentionTargets={BOTS} />
+      </LocaleProvider>,
+    );
+    const field = screen.getByLabelText(en.chat.composer.placeholder);
+    await user.click(field);
+    await user.keyboard("look @");
+    expect(await screen.findByTestId("mention-menu")).toHaveTextContent("Eletrip revisorWork");
+    expect(screen.getByTestId("mention-menu")).toHaveTextContent("ReleaseHome");
+    await user.keyboard("rel");
+    expect(screen.getByTestId("mention-menu")).not.toHaveTextContent("Eletrip revisor");
+    await user.keyboard("{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field).toHaveTextContent("look @Release");
+    expect(screen.queryByTestId("mention-menu")).not.toBeInTheDocument();
+  });
+
+  it("sends the person's words with the bot picked, the @name cut out", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <LocaleProvider>
+        <Harness onSend={onSend} mentionTargets={BOTS} />
+      </LocaleProvider>,
+    );
+    await user.click(screen.getByLabelText(en.chat.composer.placeholder));
+    await user.keyboard("@elet{ArrowDown}{ArrowUp}{Enter}review the Android gaps{Enter}");
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("review the Android gaps", [], { profileId: "work", botId: "rev", name: "Eletrip revisor" });
+  });
+
+  it("an edited-away @name is a plain message, and with no bots @ is only text", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { unmount } = render(
+      <LocaleProvider>
+        <Harness onSend={onSend} mentionTargets={BOTS} />
+      </LocaleProvider>,
+    );
+    await user.click(screen.getByLabelText(en.chat.composer.placeholder));
+    await user.keyboard("@rel{Enter}{Backspace}{Backspace}x go{Enter}");
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("go"), []);
+    unmount();
+
+    const plain = vi.fn();
+    render(
+      <LocaleProvider>
+        <Harness onSend={plain} />
+      </LocaleProvider>,
+    );
+    await user.click(screen.getByLabelText(en.chat.composer.placeholder));
+    await user.keyboard("@rel hello{Enter}");
+    expect(screen.queryByTestId("mention-menu")).not.toBeInTheDocument();
+    expect(plain).toHaveBeenCalledExactlyOnceWith("@rel hello", []);
+  });
+});
+
+describe("Composer @mention pick", () => {
+  it("a bot picked and then erased is not the target of a name typed by hand later", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <LocaleProvider>
+        <Harness onSend={onSend} mentionTargets={BOTS} />
+      </LocaleProvider>,
+    );
+    const field = screen.getByLabelText(en.chat.composer.placeholder);
+    await user.click(field);
+    await user.keyboard("@rel{Enter}");
+    await user.keyboard("{Control>}a{/Control}{Backspace}");
+    await user.keyboard("@Release do it{Enter}");
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("@Release do it", []);
+  });
+});
 
 describe("Composer", () => {
   it("with sending blocked, the text can be typed but not sent, and the button says why", async () => {

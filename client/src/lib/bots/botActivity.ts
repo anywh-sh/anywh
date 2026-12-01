@@ -8,6 +8,7 @@ export type BotActivity =
   | { kind: "created" | "updated" | "asked"; n: number; text?: string }
   | { kind: "delegated"; n?: number; text?: string }
   | { kind: "askedBot" | "handedOff"; name: string; text?: string }
+  | { kind: "readSession" | "sentToSession"; text?: string }
   | { kind: "remembered" | "forgot" | "soul" | "scheduled" | "scheduleChanged" | "scheduleRemoved" | "status" | "peers"; text?: string };
 
 const ROOM_SERVER = "anywh-room";
@@ -77,6 +78,10 @@ export function botActivityOf(call: ToolCallEntry): BotActivity | undefined {
       const name = str(input.to);
       return name === undefined ? undefined : { kind: "handedOff", name, ...(str(input.title) ? { text: str(input.title) } : {}) };
     }
+    case "session_read":
+      return { kind: "readSession", ...(str(input.session) ? { text: str(input.session) } : {}) };
+    case "session_send":
+      return { kind: "sentToSession", ...(str(input.session) ? { text: str(input.session) } : {}) };
     default:
       return undefined;
   }

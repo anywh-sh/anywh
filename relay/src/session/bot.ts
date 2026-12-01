@@ -30,9 +30,21 @@ export interface BotTaskNote {
   at: number;
 }
 
-export interface BotTaskOrigin {
-  botId: string;
-  taskN?: number;
+/** Where a handed-over task came from: another bot (`botId`, and the
+ * sender's own task it was for), or a session the person mentioned the bot
+ * in. */
+export type BotTaskOrigin = { botId: string; taskN?: number } | { session: BotSessionOrigin };
+
+export interface BotSessionOrigin {
+  profileId: string;
+  sessionId: string;
+  title: string;
+}
+
+/** The sending bot of a task another bot handed over, `undefined` for a
+ * task that came from a session. */
+export function originBot(from: BotTaskOrigin | undefined): { botId: string; taskN?: number } | undefined {
+  return from && "botId" in from ? from : undefined;
 }
 
 export interface BotTask {
@@ -128,6 +140,30 @@ export function defaultMascot(name: string): BotMascot {
   return { character, tone: BOT_CHARACTER_TONES[character] };
 }
 
+/** What a bot may do with a session of the person's: read it, or read it and
+ * send into it (`control` includes `read`). */
+export type SessionAccessLevel = "read" | "control";
+
+/** The person said yes. `once`: good for one call, then gone. */
+export interface SessionAccessGrant {
+  profileId: string;
+  sessionId: string;
+  level: SessionAccessLevel;
+  at: number;
+  once?: true;
+}
+
+/** The bot asked for access and the person has not decided yet. */
+export interface SessionAccessRequest {
+  id: string;
+  profileId: string;
+  sessionId: string;
+  /** The session's title when it asked, for the card. */
+  title: string;
+  level: SessionAccessLevel;
+  at: number;
+}
+
 export interface BotRecord {
   id: string;
   name: string;
@@ -148,6 +184,10 @@ export interface BotRecord {
   nextTaskN: number;
   tasks: BotTask[];
   schedules: BotSchedule[];
+  /** Sessions it may read or control, per the person. */
+  sessionAccess?: SessionAccessGrant[];
+  /** Access it asked for and waits on, until the person decides. */
+  accessRequests?: SessionAccessRequest[];
 }
 
 export const BOT_NAME_MAX = 40;
@@ -191,7 +231,24 @@ function isQuestion(value: unknown): value is BotTaskQuestion {
 }
 
 function isOrigin(value: unknown): value is BotTaskOrigin {
-  return isRecord(value) && typeof value.botId === "string" && value.botId !== "" && (value.taskN === undefined || (Number.isInteger(value.taskN) && (value.taskN as number) > 0));
+  if (!isRecord(value)) return false;
+  if (value.session !== undefined) {
+    const session = value.session;
+    return isRecord(session) && typeof session.profileId === "string" && session.profileId !== "" && typeof session.sessionId === "string" && session.sessionId !== "" && typeof session.title === "string";
+  }
+  return typeof value.botId === "string" && value.botId !== "" && (value.taskN === undefined || (Number.isInteger(value.taskN) && (value.taskN as number) > 0));
+}
+
+function isAccessLevel(value: unknown): value is SessionAccessLevel {
+  return value === "read" || value === "control";
+}
+
+function isGrant(value: unknown): value is SessionAccessGrant {
+  return isRecord(value) && typeof value.profileId === "string" && value.profileId !== "" && typeof value.sessionId === "string" && value.sessionId !== "" && isAccessLevel(value.level) && isTimestamp(value.at) && (value.once === undefined || value.once === true);
+}
+
+function isAccessRequest(value: unknown): value is SessionAccessRequest {
+  return isRecord(value) && typeof value.id === "string" && value.id !== "" && typeof value.profileId === "string" && value.profileId !== "" && typeof value.sessionId === "string" && value.sessionId !== "" && typeof value.title === "string" && isAccessLevel(value.level) && isTimestamp(value.at);
 }
 
 function isTask(value: unknown): value is BotTask {
@@ -250,7 +307,9 @@ export function isBotRecord(value: unknown): value is BotRecord {
     Array.isArray(value.tasks) &&
     value.tasks.every(isTask) &&
     Array.isArray(value.schedules) &&
-    value.schedules.every(isSchedule)
+    value.schedules.every(isSchedule) &&
+    (value.sessionAccess === undefined || (Array.isArray(value.sessionAccess) && value.sessionAccess.every(isGrant))) &&
+    (value.accessRequests === undefined || (Array.isArray(value.accessRequests) && value.accessRequests.every(isAccessRequest)))
   );
 }
 
