@@ -339,7 +339,16 @@ function AppShell() {
   // doesn't exist, since `false` here used to mean "no tab" as much as "really down".
   // A bot page (new bot, settings) has no connection of its own to report: it
   // reads as no tab.
-  const activeConnected = activeTabId && !isBotPageTab(activeTabId) ? (connectedByTab[activeTabId] ?? false) : true;
+  // A file tab is no conversation: what the status bar and the sidebar
+  // speak of is the session it belongs to, and its connection is that
+  // session tab's — or nothing to report when that tab isn't open.
+  const activeFile = useMemo(() => tabsState.tabs.find((tab) => tab.id === activeTabId)?.file ?? null, [tabsState.tabs, activeTabId]);
+  const activeSessionId = activeFile ? activeFile.sessionId : activeTabId;
+  const activeConnected = activeFile
+    ? (connectedByTab[activeFile.sessionId] ?? true)
+    : activeTabId && !isBotPageTab(activeTabId)
+      ? (connectedByTab[activeTabId] ?? false)
+      : true;
 
   // Clears the "turn complete" badge of the tab that's visible now.
   useEffect(() => {
@@ -606,7 +615,7 @@ function AppShell() {
     sessionsLoading,
     sessionsError,
     onRetrySessions: reloadSessions,
-    selectedSession: activeTabId,
+    selectedSession: activeSessionId,
     runningSessions,
     backgroundJobSessions,
     onSelectSession,
@@ -1003,7 +1012,7 @@ function AppShell() {
         <PopoverPrimitive.Anchor className="shrink-0">
           <StatusBar
             profile={activeTab ? (findProfile(activeTab.profileId) ?? null) : null}
-            sessionId={activeTab?.id ?? null}
+            sessionId={activeSessionId}
             isRunning={activeTab?.isRunning ?? false}
             windowFocused={windowFocused}
             connected={activeConnected}
