@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trackFeature } from "@/lib/telemetry/instrument";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, ChevronRight, Code2, Download, FilePlus, Pencil, SquareTerminal, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Code2, Download, FilePlus, Folder, FolderOpen, Pencil, SquareTerminal, Trash2 } from "lucide-react";
+import { fileIcon } from "@/lib/files/fileIcon";
 import type { ChangeSignal } from "@/hooks/files/useFilesWatch";
 import { CreateFileDialog } from "@/components/files/CreateFileDialog";
 import { RenameFileDialog } from "@/components/files/RenameFileDialog";
@@ -170,6 +171,18 @@ function EditorOpenMenuItems({ editors, locality, path, itemLabel, subTriggerLab
  * against re-running the "load whatever's expanded but missing" effect on
  * every state update).
  */
+
+/** A folder (open or closed), or the shape of the file's kind — monochrome,
+ * in the row's own colour, so it reads as part of the interface. */
+function EntryIcon({ name, isDir, isExpanded }: { name: string; isDir: boolean; isExpanded: boolean }) {
+  if (isDir) {
+    const Icon = isExpanded ? FolderOpen : Folder;
+    return <Icon className="size-3.5 shrink-0" aria-hidden="true" />;
+  }
+  const Icon = fileIcon(name);
+  return <Icon className="size-3.5 shrink-0" aria-hidden="true" />;
+}
+
 export function FileTree({
   profile,
   sessionId,
@@ -759,11 +772,10 @@ function FileTreeNode({
         }}
         style={{ paddingLeft: `${depth * INDENT_PX + 8}px` }}
         className={cn(
-          // Kind is read from weight, not from an icon: an open folder is the
-          // brightest thing on the row, a closed one a step down, a file a
-          // step below that. The caret alone marks what can be expanded —
-          // which also spares a node per row on a tree that routinely has
-          // hundreds.
+          // An open folder is the brightest thing on the row, a closed one a
+          // step down, a file a step below that; the icon (a folder, or the
+          // kind of file) wears the row's own colour. The caret marks what
+          // can be expanded.
           "flex w-full items-center gap-1.5 py-0.5 pr-2 hover:bg-surface-hover focus-visible:ring-inset",
           isActive
             ? "bg-primary-soft text-primary-ink"
@@ -786,6 +798,7 @@ function FileTreeNode({
         ) : (
           <span className="size-3 shrink-0" />
         )}
+        <EntryIcon name={entry.name} isDir={isDir} isExpanded={isExpanded} />
         <span className="truncate">{entry.name}</span>
         {!isDir && (
           <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
