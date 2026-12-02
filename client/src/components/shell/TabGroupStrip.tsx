@@ -229,7 +229,7 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
             {tab.bot && <BotTabFace roomId={tab.id} />}
             {/* A file's preview tab is italic, as in the editors it borrows the
                 convention from: the next click in the tree replaces it. */}
-            <span className={cn("min-w-0 flex-1 truncate", tab.file?.preview && "italic")}>{tab.titlePending === true ? <TitleSkeleton className="w-24" /> : title}</span>
+            <span className={cn("min-w-0 flex-1 truncate", tab.file?.preview && "pr-0.5 italic")}>{tab.titlePending === true ? <TitleSkeleton className="w-24" /> : title}</span>
           </TabTrigger>
           <Button
             variant="quiet"
