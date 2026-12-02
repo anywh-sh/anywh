@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Tab, TabsState } from "@/hooks/tabs/useTabs";
-import { fileTabId, fileTabIdsOf, isFileTabId, openFileTabInState, pinFileTabInState, renameFileTabInState } from "@/hooks/tabs/fileTabsState";
+import { fileTabIdsOf, findFileTab, isFileTabId, newFileTabId, openFileTabInState, pinFileTabInState, renameFileTabInState } from "@/hooks/tabs/fileTabsState";
 
 function sessionTab(id: string): Tab {
   return { id, profileId: "p", title: id, hasUnreadCompletion: false, isRunning: false, hasBackgroundJob: false, isNew: false };
@@ -14,22 +14,28 @@ function state(groups: string[][], tabs: Tab[] = groups.flat().map(sessionTab)):
   };
 }
 
+/** The id of the tab showing `path` of `sessionId` in `s`. */
+function idOf(s: TabsState, path: string, sessionId = "s1"): string {
+  const tab = findFileTab(s, sessionId, path);
+  if (!tab) throw new Error(`no tab for ${path}`);
+  return tab.id;
+}
+
 const open = (s: TabsState, originTabId: string, path: string, pinned = false, sessionId = "s1") =>
   openFileTabInState(s, { originTabId, profileId: "p", sessionId, path, pinned });
 
 describe("file tab ids", () => {
-  it("never look like a session id and are stable per session + path", () => {
-    expect(isFileTabId(fileTabId("s1", "/repo/a.ts"))).toBe(true);
+  it("never look like a session id, and each tab gets its own", () => {
+    expect(isFileTabId(newFileTabId())).toBe(true);
     expect(isFileTabId("s1")).toBe(false);
-    expect(fileTabId("s1", "/repo/a.ts")).toBe(fileTabId("s1", "/repo/a.ts"));
-    expect(fileTabId("s1", "/repo/a.ts")).not.toBe(fileTabId("s2", "/repo/a.ts"));
+    expect(newFileTabId()).not.toBe(newFileTabId());
   });
 });
 
 describe("openFileTabInState", () => {
   it("opens the file right after the session it came from, in the session's group, and activates it", () => {
     const next = open(state([["s1", "s2"], ["s3"]]), "s1", "/repo/a.ts");
-    const id = fileTabId("s1", "/repo/a.ts");
+    const id = idOf(next, "/repo/a.ts");
     expect(next.groups[0].tabIds).toEqual(["s1", id, "s2"]);
     expect(next.groups[0].activeTabId).toBe(id);
     expect(next.focusedGroupId).toBe("g0");
@@ -42,22 +48,24 @@ describe("openFileTabInState", () => {
 
   it("follows the origin into another group", () => {
     const next = open(state([["s1"], ["s2"]]), "s2", "/repo/a.ts", false, "s2");
-    expect(next.groups[1].tabIds).toEqual(["s2", fileTabId("s2", "/repo/a.ts")]);
+    expect(next.groups[1].tabIds).toEqual(["s2", idOf(next, "/repo/a.ts", "s2")]);
     expect(next.focusedGroupId).toBe("g1");
   });
 
   it("a second single click replaces the preview in place instead of adding a tab", () => {
     let s = open(state([["s1", "s2"]]), "s1", "/repo/a.ts");
     s = { ...s, groups: s.groups.map((g) => ({ ...g, activeTabId: "s1" })) };
+    const previewId = idOf(s, "/repo/a.ts");
     s = open(s, "s1", "/repo/b.ts");
-    expect(s.groups[0].tabIds).toEqual(["s1", fileTabId("s1", "/repo/b.ts"), "s2"]);
-    expect(s.tabs.some((t) => t.id === fileTabId("s1", "/repo/a.ts"))).toBe(false);
+    expect(s.groups[0].tabIds).toEqual(["s1", idOf(s, "/repo/b.ts"), "s2"]);
+    expect(s.tabs.some((t) => t.id === previewId)).toBe(false);
+    expect(findFileTab(s, "s1", "/repo/a.ts")).toBeUndefined();
   });
 
   it("a pinned tab is never the one a single click replaces", () => {
     let s = open(state([["s1"]]), "s1", "/repo/a.ts", true);
     s = open(s, "s1", "/repo/b.ts");
-    expect(s.groups[0].tabIds).toEqual(["s1", fileTabId("s1", "/repo/b.ts"), fileTabId("s1", "/repo/a.ts")]);
+    expect(s.groups[0].tabIds).toEqual(["s1", idOf(s, "/repo/b.ts"), idOf(s, "/repo/a.ts")]);
   });
 
   it("only replaces a preview of the same session", () => {
@@ -69,8 +77,8 @@ describe("openFileTabInState", () => {
   it("an already open file is activated, not duplicated — and a double click pins it", () => {
     let s = open(state([["s1", "s2"]]), "s1", "/repo/a.ts");
     s = { ...s, groups: s.groups.map((g) => ({ ...g, activeTabId: "s2" })) };
-    s = open(s, "s2", "/repo/a.ts", true);
-    const id = fileTabId("s1", "/repo/a.ts");
+    s = open(s, "s2", "/repo/a.ts", true, "s1");
+    const id = idOf(s, "/repo/a.ts");
     expect(s.groups[0].tabIds.filter((t) => t === id)).toHaveLength(1);
     expect(s.groups[0].activeTabId).toBe(id);
     expect(s.tabs.find((t) => t.id === id)?.file?.preview).toBe(false);
@@ -78,15 +86,15 @@ describe("openFileTabInState", () => {
 
   it("opening from a file tab's own tree places the new file after it", () => {
     let s = open(state([["s1", "s2"]]), "s1", "/repo/a.ts", true);
-    s = open(s, fileTabId("s1", "/repo/a.ts"), "/repo/b.ts", true);
-    expect(s.groups[0].tabIds).toEqual(["s1", fileTabId("s1", "/repo/a.ts"), fileTabId("s1", "/repo/b.ts"), "s2"]);
+    s = open(s, idOf(s, "/repo/a.ts"), "/repo/b.ts", true);
+    expect(s.groups[0].tabIds).toEqual(["s1", idOf(s, "/repo/a.ts"), idOf(s, "/repo/b.ts"), "s2"]);
   });
 });
 
 describe("pin, lookup and rename", () => {
   it("pinning turns a preview into a kept tab", () => {
     const s = open(state([["s1"]]), "s1", "/repo/a.ts");
-    const id = fileTabId("s1", "/repo/a.ts");
+    const id = idOf(s, "/repo/a.ts");
     expect(pinFileTabInState(s, id).tabs.find((t) => t.id === id)?.file?.preview).toBe(false);
   });
 
@@ -94,18 +102,23 @@ describe("pin, lookup and rename", () => {
     let s = open(state([["s1", "s2"]]), "s1", "/repo/src/a.ts", true);
     s = open(s, "s1", "/repo/readme.md", true);
     s = open(s, "s2", "/repo/src/a.ts", true, "s2");
-    expect(fileTabIdsOf(s, "s1").sort()).toEqual([fileTabId("s1", "/repo/readme.md"), fileTabId("s1", "/repo/src/a.ts")].sort());
-    expect(fileTabIdsOf(s, "s1", "/repo/src")).toEqual([fileTabId("s1", "/repo/src/a.ts")]);
-    expect(fileTabIdsOf(s, "s1", "/repo/src/a.ts")).toEqual([fileTabId("s1", "/repo/src/a.ts")]);
+    expect(fileTabIdsOf(s, "s1").sort()).toEqual([idOf(s, "/repo/readme.md"), idOf(s, "/repo/src/a.ts")].sort());
+    expect(fileTabIdsOf(s, "s1", "/repo/src")).toEqual([idOf(s, "/repo/src/a.ts")]);
+    expect(fileTabIdsOf(s, "s1", "/repo/src/a.ts")).toEqual([idOf(s, "/repo/src/a.ts")]);
     expect(fileTabIdsOf(s, "s1", "/repo/sr")).toEqual([]);
   });
 
-  it("a renamed file keeps its tab, position and activation under the new id", () => {
+  it("a renamed file keeps its tab — same id, so the editor under it stays mounted — under the new path", () => {
     const s = open(state([["s1"]]), "s1", "/repo/a.ts", true);
+    const id = idOf(s, "/repo/a.ts");
     const next = renameFileTabInState(s, "s1", "/repo/a.ts", "/repo/b.ts");
-    const newId = fileTabId("s1", "/repo/b.ts");
-    expect(next.groups[0].tabIds).toEqual(["s1", newId]);
-    expect(next.groups[0].activeTabId).toBe(newId);
-    expect(next.tabs.find((t) => t.id === newId)?.title).toBe("b.ts");
+    expect(next.groups[0].tabIds).toEqual(["s1", id]);
+    expect(next.groups[0].activeTabId).toBe(id);
+    const tab = next.tabs.find((t) => t.id === id);
+    expect(tab?.title).toBe("b.ts");
+    expect(tab?.file?.path).toBe("/repo/b.ts");
+    // A new file created at the old path later is a tab of its own.
+    const reopened = open(next, "s1", "/repo/a.ts", true);
+    expect(idOf(reopened, "/repo/a.ts")).not.toBe(id);
   });
 });

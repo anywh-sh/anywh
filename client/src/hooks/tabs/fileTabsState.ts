@@ -7,11 +7,17 @@ import type { Tab, TabGroup, TabsState } from "@/hooks/tabs/useTabs";
 
 const FILE_TAB_PREFIX = "file:";
 
-/** Deterministic, so opening the same file of the same session again lands
- * on the tab already open. The prefix keeps it from ever being mistaken for
- * a session id (which is what every other tab id is). */
-export function fileTabId(sessionId: string, path: string): string {
-  return `${FILE_TAB_PREFIX}${sessionId}:${path}`;
+/** A file tab's id is its own, not derived from the path: a rename keeps the
+ * tab — and the editor mounted under it, with any unsaved edit — because
+ * panels are keyed by tab id. The prefix keeps it from ever being mistaken
+ * for a session id (which is what every other tab id is). A file is found by
+ * `findFileTab` (session + path), never by computing an id. */
+export function newFileTabId(): string {
+  return `${FILE_TAB_PREFIX}${crypto.randomUUID()}`;
+}
+
+export function findFileTab(state: TabsState, sessionId: string, path: string): Tab | undefined {
+  return state.tabs.find((tab) => tab.file?.sessionId === sessionId && tab.file.path === path);
 }
 
 export function isFileTabId(tabId: string): boolean {
@@ -36,7 +42,7 @@ export interface OpenFileTabRequest {
 
 function newFileTab(request: OpenFileTabRequest): Tab {
   return {
-    id: fileTabId(request.sessionId, request.path),
+    id: newFileTabId(),
     profileId: request.profileId,
     title: fileName(request.path),
     hasUnreadCompletion: false,
@@ -52,10 +58,10 @@ function activate(groups: TabGroup[], groupId: string, tabId: string): TabGroup[
 }
 
 export function openFileTabInState(state: TabsState, request: OpenFileTabRequest): TabsState {
-  const id = fileTabId(request.sessionId, request.path);
-
-  const existingGroup = state.groups.find((group) => group.tabIds.includes(id));
-  if (existingGroup) {
+  const existing = findFileTab(state, request.sessionId, request.path);
+  const existingGroup = existing && state.groups.find((group) => group.tabIds.includes(existing.id));
+  if (existing && existingGroup) {
+    const id = existing.id;
     const tabs = request.pinned ? pinInTabs(state.tabs, id) : state.tabs;
     return { ...state, tabs, groups: activate(state.groups, existingGroup.id, id), focusedGroupId: existingGroup.id };
   }
@@ -65,6 +71,7 @@ export function openFileTabInState(state: TabsState, request: OpenFileTabRequest
     state.groups.find((group) => group.id === state.focusedGroupId) ??
     state.groups[0];
   const tab = newFileTab(request);
+  const id = tab.id;
 
   if (!request.pinned) {
     const previewId = targetGroup.tabIds.find((tabId) => {
@@ -116,20 +123,11 @@ export function fileTabIdsOf(state: TabsState, sessionId: string, under?: string
     .map((tab) => tab.id);
 }
 
-/** A file renamed from the tree keeps its tab, under its new path and id. */
+/** A file renamed from the tree keeps its tab — same id, so the editor under
+ * it (and any unsaved edit) stays mounted — under its new path. */
 export function renameFileTabInState(state: TabsState, sessionId: string, oldPath: string, newPath: string): TabsState {
-  const oldId = fileTabId(sessionId, oldPath);
-  const newId = fileTabId(sessionId, newPath);
-  if (!state.tabs.some((tab) => tab.id === oldId) || state.tabs.some((tab) => tab.id === newId)) return state;
-  return {
-    ...state,
-    tabs: state.tabs.map((tab) =>
-      tab.id === oldId && tab.file ? { ...tab, id: newId, title: fileName(newPath), file: { ...tab.file, path: newPath } } : tab,
-    ),
-    groups: state.groups.map((group) => ({
-      ...group,
-      tabIds: group.tabIds.map((id) => (id === oldId ? newId : id)),
-      activeTabId: group.activeTabId === oldId ? newId : group.activeTabId,
-    })),
-  };
+  const tab = findFileTab(state, sessionId, oldPath);
+  if (!tab?.file || findFileTab(state, sessionId, newPath)) return state;
+  const file = tab.file;
+  return { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, title: fileName(newPath), file: { ...file, path: newPath } } : t)) };
 }

@@ -38,7 +38,7 @@ export interface Tab {
    * the bot's task list as its side panel. */
   bot?: boolean;
   /** The tab shows a file of `sessionId`'s working directory instead of a
-   * conversation — `id` is `fileTabId(sessionId, path)` (fileTabsState.ts),
+   * conversation — `id` is its own (`newFileTabId`, fileTabsState.ts),
    * never a session id. `preview`: the group's transient tab for this
    * session, replaced by the next single click in the tree. */
   file?: FileTabRef;
