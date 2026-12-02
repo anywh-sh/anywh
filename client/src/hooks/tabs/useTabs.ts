@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trackFeature } from "@/lib/telemetry/instrument";
 import { getProfiles } from "@/lib/profiles/profiles";
+import { isIOS } from "@/lib/platform/platform";
+import { fileTabIdsOf, isFileTabId, openFileTabInState, pinFileTabInState, renameFileTabInState, type OpenFileTabRequest } from "@/hooks/tabs/fileTabsState";
+
+function isFileTabRef(value: unknown): value is FileTabRef {
+  if (typeof value !== "object" || value === null) return false;
+  const ref = value as Partial<FileTabRef>;
+  return typeof ref.sessionId === "string" && typeof ref.path === "string" && typeof ref.preview === "boolean";
+}
 
 export interface Tab {
   id: string;
@@ -29,6 +37,17 @@ export interface Tab {
   /** The tab is a bot's conversation (its room's principal): a chat, with
    * the bot's task list as its side panel. */
   bot?: boolean;
+  /** The tab shows a file of `sessionId`'s working directory instead of a
+   * conversation — `id` is `fileTabId(sessionId, path)` (fileTabsState.ts),
+   * never a session id. `preview`: the group's transient tab for this
+   * session, replaced by the next single click in the tree. */
+  file?: FileTabRef;
+}
+
+export interface FileTabRef {
+  sessionId: string;
+  path: string;
+  preview: boolean;
 }
 
 /** One column of the split — up to `MAX_GROUPS` side by side (see the
@@ -60,6 +79,7 @@ interface PersistedTab {
   title: string | null;
   room?: boolean;
   bot?: boolean;
+  file?: FileTabRef;
 }
 
 interface PersistedTabs {
@@ -339,7 +359,14 @@ export function useTabs() {
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    const persistedTabs: PersistedTab[] = state.tabs.map((tab) => ({ id: tab.id, profileId: tab.profileId, title: tab.title, ...(tab.room ? { room: true } : {}), ...(tab.bot ? { bot: true } : {}) }));
+    const persistedTabs: PersistedTab[] = state.tabs.map((tab) => ({
+      id: tab.id,
+      profileId: tab.profileId,
+      title: tab.title,
+      ...(tab.room ? { room: true } : {}),
+      ...(tab.bot ? { bot: true } : {}),
+      ...(tab.file ? { file: tab.file } : {}),
+    }));
     localStorage.setItem(TABS_KEY, JSON.stringify(persistedTabs));
     const focusedGroup = state.groups.find((group) => group.id === state.focusedGroupId);
     if (focusedGroup?.activeTabId) localStorage.setItem(ACTIVE_TAB_KEY, focusedGroup.activeTabId);
@@ -590,8 +617,11 @@ export function useTabs() {
     }
   }, []);
 
-  const restoreTabs = useCallback((persistedTabs: PersistedTab[], activeTabId: string | null) => {
+  const restoreTabs = useCallback((allPersistedTabs: PersistedTab[], activeTabId: string | null) => {
     hydratedRef.current = true;
+    // iOS has no file tree to open a file from, and no editor layout yet:
+    // a file tab persisted by an older layout is dropped rather than shown.
+    const persistedTabs = isIOS() ? allPersistedTabs.filter((tab) => !isFileTabId(tab.id)) : allPersistedTabs.filter((tab) => !isFileTabId(tab.id) || isFileTabRef(tab.file));
     setState(() => {
       const tabs: Tab[] = persistedTabs.map((persisted) => ({
         id: persisted.id,
@@ -603,11 +633,37 @@ export function useTabs() {
         isNew: false,
         ...(persisted.room === true ? { room: true } : {}),
         ...(persisted.bot === true ? { bot: true } : {}),
+        ...(persisted.file ? { file: persisted.file } : {}),
       }));
       const layout = getPersistedLayout(persistedTabs, activeTabId ?? tabs[tabs.length - 1]?.id ?? null);
       return normalize({ tabs, groups: layout.groups, focusedGroupId: layout.focusedGroupId });
     });
   }, []);
+
+  const openFileTab = useCallback((request: OpenFileTabRequest) => {
+    setState((prev) => normalize(openFileTabInState(prev, request)));
+  }, []);
+
+  const pinFileTab = useCallback((tabId: string) => {
+    if (!stateRef.current.tabs.find((tab) => tab.id === tabId)?.file?.preview) return;
+    setState((prev) => pinFileTabInState(prev, tabId));
+  }, []);
+
+  const renameFileTab = useCallback((sessionId: string, oldPath: string, newPath: string) => {
+    setState((prev) => renameFileTabInState(prev, sessionId, oldPath, newPath));
+  }, []);
+
+  /** Closes the file tabs of `sessionId` — all of them, or those at or
+   * below `under` (a file or folder deleted from the tree). Returns the ids
+   * closed, so the caller can drop what it keeps per tab. */
+  const closeFileTabsOf = useCallback(
+    (sessionId: string, under?: string): string[] => {
+      const ids = fileTabIdsOf(stateRef.current, sessionId, under);
+      for (const id of ids) closeTab(id);
+      return ids;
+    },
+    [closeTab],
+  );
 
   const focusedGroup = state.groups.find((group) => group.id === state.focusedGroupId);
   const activeTabId = focusedGroup?.activeTabId ?? null;
@@ -638,5 +694,12 @@ export function useTabs() {
     setTabTitle,
     getPersistedTabs,
     restoreTabs,
+    openFileTab,
+    pinFileTab,
+    renameFileTab,
+    closeFileTabsOf,
+    /** Read synchronously by callers that must decide before acting (closing
+     * a session's file tabs). */
+    getState: () => stateRef.current,
   };
 }

@@ -7,8 +7,10 @@ import { ContextMenuAnchor, type ContextMenuState } from "@/hooks/platform/useCo
 interface SessionDeleteMenuProps {
   menu: ContextMenuState;
   title: string;
-  onDelete: () => void;
-  onRename: () => void;
+  /** Absent for a tab with no session behind it (a file tab): the item is
+   * hidden. */
+  onDelete?: () => void;
+  onRename?: () => void;
   /** Optional: only TabGroupStrip passes this — one of the three ways to
    * split a tab into its own group (the other two: drag it to the content
    * area's edge, or `Ctrl+\`). No-op (and hidden) when the tab is already
@@ -34,23 +36,25 @@ export function SessionDeleteMenu({ menu, title, onDelete, onRename, onMoveToNew
       okLabel: dict.common.delete,
       cancelLabel: dict.common.cancel,
     });
-    if (confirmed) onDelete();
+    if (confirmed) onDelete?.();
   }
 
   return (
     <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
       <ContextMenuAnchor position={menu.position} />
       <DropdownMenuContent align="start">
-        <DropdownMenuItem
-          onSelect={(event) => {
-            event.preventDefault();
-            menu.setOpen(false);
-            onRename();
-          }}
-        >
-          <Pencil />
-          {strings.rename}
-        </DropdownMenuItem>
+        {onRename && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault();
+              menu.setOpen(false);
+              onRename();
+            }}
+          >
+            <Pencil />
+            {strings.rename}
+          </DropdownMenuItem>
+        )}
         {onMoveToNewGroup && (
           <DropdownMenuItem
             onSelect={(event) => {
@@ -63,17 +67,19 @@ export function SessionDeleteMenu({ menu, title, onDelete, onRename, onMoveToNew
             {strings.moveToNewGroup}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
-          variant="destructive"
-          onSelect={(event) => {
-            event.preventDefault();
-            menu.setOpen(false);
-            void confirmDelete();
-          }}
-        >
-          <Trash2 />
-          {strings.delete}
-        </DropdownMenuItem>
+        {onDelete && (
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={(event) => {
+              event.preventDefault();
+              menu.setOpen(false);
+              void confirmDelete();
+            }}
+          >
+            <Trash2 />
+            {strings.delete}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

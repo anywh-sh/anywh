@@ -157,6 +157,7 @@ export function useSessionActions({
       .then(({ host, port, token }) => deleteSession(host, port, id, token))
       .then(() => {
         tabsState.closeTab(id);
+        for (const fileTab of tabsState.closeFileTabsOf(id)) sessionDock.removeSession(fileTab);
         sessionDock.removeSession(id);
         terminalTabs.removeSession(id);
         fileTabs.removeSession(id);

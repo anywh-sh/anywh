@@ -992,7 +992,6 @@ export interface Dictionary {
       title: string;
       loading: string;
       noFolder: string;
-      noFileOpen: string;
       showHidden: string;
       hideHidden: string;
       /** The drag-and-drop overlay. `toFolder` names the folder row under
@@ -1011,6 +1010,18 @@ export interface Dictionary {
         truncated: string;
         viewFormatted: string;
         viewSource: string;
+        truncatedReadOnly: string;
+        save: string;
+        saveFailed: string;
+        changedOnDisk: string;
+        reload: string;
+        overwrite: string;
+        deleted: string;
+        readOnlyOldRelay: string;
+        discardTitle: string;
+        discardBody: string;
+        unsaved: string;
+        discard: string;
       };
       tree: {
         openInNewTab: string;

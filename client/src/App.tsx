@@ -34,6 +34,7 @@ import { ProfileSetupDialog } from "@/components/shell/ProfileSetupDialog";
 import { FirstRun } from "@/components/firstrun/FirstRun";
 import { DownloadToasts } from "@/components/files/DownloadToasts";
 import { Toaster } from "@/components/ui/sonner";
+import { confirmCloseTab } from "@/lib/files/confirmDiscard";
 import { useDict } from "@/i18n";
 import { useActiveProfile } from "@/hooks/profiles/useActiveProfile";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -55,7 +56,7 @@ import { useRelayAutoUpdate } from "@/hooks/relay/useRelayAutoUpdate";
 import { useResizableSidebar } from "@/hooks/tabs/useResizableSidebar";
 import { useIsCompactViewport } from "@/hooks/platform/useIsCompactViewport";
 import { useTabs, type Tab } from "@/hooks/tabs/useTabs";
-import { useSessionDock } from "@/hooks/tabs/useSessionDock";
+import { useSessionDock, type DockPaneKind } from "@/hooks/tabs/useSessionDock";
 import { usePanelTransition } from "@/hooks/usePanelTransition";
 import { useTerminalTabs } from "@/hooks/tabs/useTerminalTabs";
 import { useFileTabs } from "@/hooks/tabs/useFileTabs";
@@ -148,6 +149,15 @@ const NO_PROFILES: readonly Profile[] = [];
 
 /** Everything the app is once a profile exists. Never mounted without one —
  * see `App` above. */
+/** What a tab's side panel shows the first time it opens: a room its agent,
+ * a bot its tasks, a file its session's tree, a conversation the picker. */
+function defaultPaneOf(tab: Tab | undefined): DockPaneKind {
+  if (tab?.room) return "agent";
+  if (tab?.bot) return "bot";
+  if (tab?.file) return "files";
+  return "none";
+}
+
 function AppShell() {
   const dict = useDict();
   const queryOverride = useMemo(readQueryOverride, []);
@@ -405,6 +415,26 @@ function AppShell() {
     focusSession(profileId, sessionId);
   });
 
+  // Every way of closing a tab by hand goes through here: a file tab with
+  // unsaved edits asks first, and a closed file tab's side panel state goes
+  // with it (it is keyed by an id no session has, so nothing else cleans it).
+  const requestCloseTab = useCallback(
+    (tabId: string) => {
+      const tab = tabsState.getState().tabs.find((t) => t.id === tabId);
+      if (!tab?.file) {
+        tabsState.closeTab(tabId);
+        return;
+      }
+      const viewer = dict.panels.files.viewer;
+      void confirmCloseTab(tabId, tab.title ?? tabId, { ...viewer, cancel: dict.common.cancel }).then((confirmed) => {
+        if (!confirmed) return;
+        tabsState.closeTab(tabId);
+        sessionDock.removeSession(tabId);
+      });
+    },
+    [tabsState, sessionDock, dict],
+  );
+
   const {
     handleCloseActiveTab,
     handleToggleSidebarShortcut,
@@ -426,6 +456,7 @@ function AppShell() {
     fileTabs,
     resizable,
     setDrawerOpen,
+    requestCloseTab,
   });
 
   useKeyboardShortcuts({
@@ -618,7 +649,7 @@ function AppShell() {
       tab={tab}
       groupId={groupId}
       profile={findProfile(tab.profileId) ?? getProfiles()[0]}
-      dock={sessionDock.getVisibleDock(tab.id, groupId, tab.room ? "agent" : tab.bot ? "bot" : "none")}
+      dock={sessionDock.getVisibleDock(tab.id, groupId, defaultPaneOf(tab))}
       // "This tab is the active one of its own group" — drives panel
       // visibility, dock mounting, MessageLog's scroll re-sync and the native
       // drag-drop guard. With a group split, up to one per group can be true
@@ -702,7 +733,8 @@ function AppShell() {
           onSelect={tabsState.setActiveTab}
           onFocusGroup={tabsState.focusGroup}
           onNewTab={handleNewTabInGroup}
-          onClose={tabsState.closeTab}
+          onClose={requestCloseTab}
+          onPinTab={tabsState.pinFileTab}
           onMoveTab={tabsState.moveTab}
           onSplitTabToNewGroup={tabsState.splitTabToNewGroup}
           onCommitSizes={tabsState.setGroupSizes}
@@ -720,7 +752,7 @@ function AppShell() {
           rightPanelShown={(_groupId, tabId) => tabId !== null && sessionDock.isPanelShown()}
           onToggleRightPanel={(_groupId, tabId) =>
             // A panel with nothing in it opens a room on its agent's conversation, anything else on the "no selection" view.
-            sessionDock.togglePanel(tabId, ((tab) => (tab?.room ? "agent" : tab?.bot ? "bot" : "none"))(tabsState.tabs.find((tab) => tab.id === tabId)))
+            sessionDock.togglePanel(tabId, defaultPaneOf(tabsState.tabs.find((tab) => tab.id === tabId)))
           }
           stripTrailing={windowControls}
           stripTrailingInsetClass={windowControls ? WINDOW_CONTROLS_INSET_CLASS : undefined}

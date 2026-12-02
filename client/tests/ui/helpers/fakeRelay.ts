@@ -206,7 +206,24 @@ export type FakePlanUsage =
   /** Never even opens: the socket stays CONNECTING. */
   | "hang";
 
+/** A session folder served by the `/files/*` routes, in memory: `contents`
+ * maps absolute file paths to their text. Mutable through `FakeRelay.files`. */
+export interface FakeFiles {
+  root: string;
+  contents: Record<string, string>;
+}
+
+/** Stand-in for the relay's sha256: any digest that changes with the
+ * content does, since the client only ever compares them. */
+export function fakeDigest(content: string): string {
+  let hash = 5381;
+  for (let i = 0; i < content.length; i++) hash = ((hash << 5) + hash + content.charCodeAt(i)) >>> 0;
+  return `${hash.toString(16)}-${String(content.length)}`;
+}
+
 export interface FakeRelayOptions {
+  /** Serves `/files/list`, `/files/read` and `/files/write` from memory. */
+  files?: FakeFiles;
   /** `/plan-usage/watch` per relay, keyed `host:port`. Absent = the route is
    * not scripted and the socket behaves like any other. Mutable through
    * `FakeRelay.planUsage`, read on every connection. */
@@ -257,6 +274,13 @@ export interface FakeRelay {
   releaseConnections: () => void;
   /** Answers the `load_older_history` requests held by `history.holdOlder`. */
   releaseOlder: () => void;
+  /** The scripted session folder (a copy of `options.files`), if any. */
+  files: FakeFiles | null;
+  /** Every `POST /files/write` the app made. */
+  fileWrites: { path: string; content: string; baseSha256: string }[];
+  /** Changes a file "on disk" the way an agent would, and tells every
+   * `/files` watch socket watching it. */
+  writeFileOnDisk: (path: string, content: string) => void;
   /** Restores the real `WebSocket`/`fetch` globals — call in `afterEach`. */
   uninstall: () => void;
 }
@@ -268,6 +292,10 @@ export function installFakeRelay(
   const sockets: FakeRelaySocket[] = [];
   const sent: SentMessage[] = [];
   const uploads: FakeUpload[] = [];
+  const files: FakeFiles | null = options.files ? { root: options.files.root, contents: { ...options.files.contents } } : null;
+  const fileWrites: { path: string; content: string; baseSha256: string }[] = [];
+  // The last `watch` set each `/files` socket sent.
+  const watchedFiles = new Map<FakeRelaySocket, string[]>();
 
   const planUsage: Record<string, FakePlanUsage> | null = options.planUsage ? { ...options.planUsage } : null;
   const deadSockets = new Set<FakeRelaySocket>();
@@ -281,6 +309,10 @@ export function installFakeRelay(
   function onSend(socket: FakeRelaySocket, raw: string): void {
     const message = JSON.parse(raw) as { type?: string; text?: string };
     sent.push({ url: socket.url, message });
+    if (message.type === "watch" && new URL(socket.url).pathname === "/files") {
+      watchedFiles.set(socket, (message as { files?: string[] }).files ?? []);
+      return;
+    }
     if (message.type === "ping" && planUsage && isPlanUsageSocket(socket)) {
       // The relay's liveness answer — unless the test made this relay go
       // silent (`silentPlanUsage`), the way a dead connection looks.
@@ -414,6 +446,36 @@ export function installFakeRelay(
     return null;
   }
 
+  function handleFiles(url: URL, init: { method?: string; body?: string } | undefined, folder: FakeFiles): Response | null {
+    if (url.pathname === "/files/list") {
+      const dir = url.searchParams.get("path") ?? folder.root;
+      const names = new Map<string, "dir" | "file">();
+      for (const path of Object.keys(folder.contents)) {
+        if (!path.startsWith(`${dir}/`)) continue;
+        const [first, ...rest] = path.slice(dir.length + 1).split("/");
+        names.set(first, rest.length > 0 ? "dir" : "file");
+      }
+      const entries = [...names].map(([name, kind]) => ({ name, path: `${dir}/${name}`, kind, size: 0, mtimeMs: 0 }));
+      return reply(200, { root: folder.root, path: dir, entries });
+    }
+    if (url.pathname === "/files/read") {
+      const path = url.searchParams.get("path") ?? "";
+      const content = folder.contents[path];
+      if (content === undefined) return reply(404, { error: "not_found" });
+      return reply(200, { kind: "text", path, content, size: content.length, mtimeMs: 0, truncated: false, sha256: fakeDigest(content) });
+    }
+    if (url.pathname === "/files/write" && init?.method === "POST") {
+      const body = JSON.parse(init.body ?? "{}") as { path: string; content: string; baseSha256: string };
+      fileWrites.push({ path: body.path, content: body.content, baseSha256: body.baseSha256 });
+      const current = folder.contents[body.path];
+      if (current === undefined) return reply(404, { error: "not_found" });
+      if (fakeDigest(current) !== body.baseSha256) return reply(409, { error: "conflict", sha256: fakeDigest(current) });
+      folder.contents[body.path] = body.content;
+      return reply(200, { ok: true, path: body.path, sha256: fakeDigest(body.content), size: body.content.length, mtimeMs: 0 });
+    }
+    return null;
+  }
+
   // Every mount-time relay fetch (GET /sessions, /control/profiles,
   // /control/themes) already tolerates rejection (see the .catch in each of
   // useSessionNames/useProfileSync/useThemes) — rejecting immediately keeps
@@ -429,6 +491,10 @@ export function installFakeRelay(
       if (control?.agents === "legacy" && url.pathname === "/control/agents") {
         agentChecks++;
         return Promise.reject(new TypeError("Load failed"));
+      }
+      if (files && url.pathname.startsWith("/files/")) {
+        const answer = handleFiles(url, init, files);
+        if (answer) return Promise.resolve(answer);
       }
       if (url.pathname === "/upload" && init?.method === "POST") {
         const ext = url.searchParams.get("ext");
@@ -481,6 +547,15 @@ export function installFakeRelay(
       for (const socket of sockets) socket.emitMessage(message);
     },
     sent,
+    files,
+    fileWrites,
+    writeFileOnDisk: (path, content) => {
+      if (!files) throw new Error("fakeRelay: no files scripted");
+      files.contents[path] = content;
+      for (const [socket, watched] of watchedFiles) {
+        if (socket.readyState === FakeRelaySocket.OPEN && watched.includes(path)) socket.emitMessage({ type: "file_changed", path });
+      }
+    },
     uninstall: () => vi.unstubAllGlobals(),
   };
 }

@@ -523,3 +523,40 @@ describe("useTabs — new bot", () => {
     expect(result.current.tabs.find((tab) => tab.id === "room-c")).toMatchObject({ bot: true });
   });
 });
+
+describe("useTabs — file tabs", () => {
+  it("a file tab survives a restart, with its session, path and preview state", () => {
+    const first = renderHook(() => useTabs());
+    act(() => first.result.current.openTab("p1", "s1"));
+    act(() => first.result.current.openFileTab({ originTabId: "s1", profileId: "p1", sessionId: "s1", path: "/repo/a.ts", pinned: false }));
+    first.unmount();
+
+    const { result } = renderHook(() => useTabs());
+    const persisted = result.current.getPersistedTabs()!;
+    act(() => result.current.restoreTabs(persisted.tabs, persisted.activeTabId));
+
+    const fileTab = result.current.tabs.find((tab) => tab.file);
+    expect(fileTab?.file).toEqual({ sessionId: "s1", path: "/repo/a.ts", preview: true });
+    expect(result.current.groups[0].tabIds).toEqual(["s1", fileTab?.id]);
+    expect(result.current.activeTabId).toBe(fileTab?.id);
+  });
+
+  it("closeFileTabsOf closes a session's file tabs, only under a folder when given one", () => {
+    const { result } = renderHook(() => useTabs());
+    act(() => result.current.openTab("p1", "s1"));
+    act(() => result.current.openFileTab({ originTabId: "s1", profileId: "p1", sessionId: "s1", path: "/repo/src/a.ts", pinned: true }));
+    act(() => result.current.openFileTab({ originTabId: "s1", profileId: "p1", sessionId: "s1", path: "/repo/b.ts", pinned: true }));
+
+    let closed: string[] = [];
+    act(() => {
+      closed = result.current.closeFileTabsOf("s1", "/repo/src");
+    });
+    expect(closed).toHaveLength(1);
+    expect(result.current.tabs.filter((tab) => tab.file).map((tab) => tab.file?.path)).toEqual(["/repo/b.ts"]);
+
+    act(() => {
+      result.current.closeFileTabsOf("s1");
+    });
+    expect(result.current.tabs.map((tab) => tab.id)).toEqual(["s1"]);
+  });
+});

@@ -4,7 +4,7 @@ import { trackFeature } from "@/lib/telemetry/instrument";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ChevronRight, Code2, Download, FilePlus, Pencil, SquareTerminal, Trash2 } from "lucide-react";
-import type { ChangeSignal } from "@/components/files/FilesPanel";
+import type { ChangeSignal } from "@/hooks/files/useFilesWatch";
 import { CreateFileDialog } from "@/components/files/CreateFileDialog";
 import { RenameFileDialog } from "@/components/files/RenameFileDialog";
 import {
