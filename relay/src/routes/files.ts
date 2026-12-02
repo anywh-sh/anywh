@@ -165,7 +165,16 @@ export const handleFilesRoutes: RouteHandler = async (req, res, ctx) => {
     }
     const body =
       result.kind === "text"
-        ? { kind: "text", path: result.path, content: result.content, size: result.size, mtimeMs: result.mtimeMs, truncated: result.truncated, sha256: result.sha256 }
+        ? {
+            kind: "text",
+            path: result.path,
+            content: result.content,
+            size: result.size,
+            mtimeMs: result.mtimeMs,
+            truncated: result.truncated,
+            ...(result.sha256 ? { sha256: result.sha256 } : {}),
+            ...(result.notEditable ? { notEditable: result.notEditable } : {}),
+          }
         : result.kind === "image"
           ? { kind: "image", path: result.path, size: result.size, mtimeMs: result.mtimeMs, mime: result.mime }
           : { kind: "binary", path: result.path, size: result.size, mtimeMs: result.mtimeMs };

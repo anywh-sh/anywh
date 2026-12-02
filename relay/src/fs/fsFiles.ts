@@ -141,7 +141,19 @@ function looksBinary(buffer: Buffer): boolean {
 }
 
 export type ReadResult =
-  | { ok: true; kind: "text"; path: string; content: string; size: number; mtimeMs: number; truncated: boolean; sha256: string }
+  | {
+      ok: true;
+      kind: "text";
+      path: string;
+      content: string;
+      size: number;
+      mtimeMs: number;
+      truncated: boolean;
+      /** Absent when the file can't be saved from the editor (see below). */
+      sha256?: string;
+      /** Why a file that isn't truncated still can't be saved. */
+      notEditable?: "encoding";
+    }
   | { ok: true; kind: "image"; path: string; size: number; mtimeMs: number; mime: string }
   | { ok: true; kind: "binary"; path: string; size: number; mtimeMs: number }
   | { ok: false; error: FilesError };
@@ -179,10 +191,24 @@ export function readFileForViewer(rawRoot: string, rawPath: string): ReadResult 
     const contentBuffer = Buffer.alloc(readSize);
     const bytesRead = readSync(fd, contentBuffer, 0, readSize, 0);
     const content = contentBuffer.subarray(0, bytesRead);
-    // The hash is what `/files/write` checks a save against, so it must
-    // cover the whole file even when only the first chunk is sent.
-    const sha256 = truncated ? hashFd(fd) : sha256Hex(content);
-    return { ok: true, kind: "text", path: resolved.path, content: content.toString("utf-8"), size: stat.size, mtimeMs: stat.mtimeMs, truncated, sha256 };
+    const text = content.toString("utf-8");
+    // `sha256` is what `/files/write` checks a save against, so it is only
+    // handed out for a file that can be saved back byte for byte: not one
+    // cut at the cap (hashing a multi-GB log on every read would stall the
+    // event loop, and it can't be written anyway), and not one that isn't
+    // UTF-8 — decoding replaces its invalid bytes with U+FFFD, and saving
+    // that would rewrite every accented character in the file.
+    const editable = !truncated && Buffer.from(text, "utf-8").equals(content);
+    return {
+      ok: true,
+      kind: "text",
+      path: resolved.path,
+      content: text,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      truncated,
+      ...(editable ? { sha256: sha256Hex(content) } : truncated ? {} : { notEditable: "encoding" as const }),
+    };
   } finally {
     closeSync(fd);
   }
@@ -190,20 +216,6 @@ export function readFileForViewer(rawRoot: string, rawPath: string): ReadResult 
 
 export function sha256Hex(data: Buffer | string): string {
   return createHash("sha256").update(data).digest("hex");
-}
-
-/** Hashes a whole open file in fixed-size chunks, from offset 0. */
-function hashFd(fd: number): string {
-  const hash = createHash("sha256");
-  const chunk = Buffer.alloc(1024 * 1024);
-  let position = 0;
-  for (;;) {
-    const read = readSync(fd, chunk, 0, chunk.length, position);
-    if (read === 0) break;
-    hash.update(chunk.subarray(0, read));
-    position += read;
-  }
-  return hash.digest("hex");
 }
 
 export type WriteError = FilesError | "is_directory" | "not_editable" | "too_large" | "conflict";
@@ -241,6 +253,10 @@ export function writeTextFile(rawRoot: string, rawPath: string, content: string,
   if (!stat.isFile()) return { ok: false, error: "not_found" };
   if (stat.size > MAX_TEXT_BYTES || IMAGE_MIME_BY_EXT[extname(resolved.path).toLowerCase()]) return { ok: false, error: "not_editable" };
 
+  // Between this check and the write below, the file could still change
+  // (or be swapped for a symlink). Accepted: whoever reaches the relay
+  // already has a shell on this machine, and the window is a few syscalls
+  // in one synchronous call.
   let current: Buffer;
   try {
     current = readFileSync(resolved.path);
@@ -248,6 +264,9 @@ export function writeTextFile(rawRoot: string, rawPath: string, content: string,
     return { ok: false, error: errorFromErrno(error) };
   }
   if (looksBinary(current.subarray(0, BINARY_SNIFF_BYTES))) return { ok: false, error: "not_editable" };
+  // Same rule as the read: only a file that is valid UTF-8 round-trips
+  // through the editor without damage.
+  if (!Buffer.from(current.toString("utf-8"), "utf-8").equals(current)) return { ok: false, error: "not_editable" };
   const currentSha256 = sha256Hex(current);
   if (currentSha256 !== baseSha256) return { ok: false, error: "conflict", sha256: currentSha256 };
 

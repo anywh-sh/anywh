@@ -21,7 +21,7 @@ function withTempDir(run: (dir: string) => void): void {
 
 function readHash(dir: string, file: string): string {
   const result = readFileForViewer(dir, file);
-  assert.ok(result.ok && result.kind === "text");
+  assert.ok(result.ok && result.kind === "text" && result.sha256 !== undefined);
   return result.sha256;
 }
 
@@ -33,15 +33,30 @@ test("readFileForViewer: sha256 is the hash of the file's bytes", () => {
   });
 });
 
-test("readFileForViewer: a truncated file's sha256 covers the whole file, not the chunk sent", () => {
+test("readFileForViewer: a truncated file gets no hash — it can't be saved, and hashing it whole would stall the relay", () => {
   withTempDir((dir) => {
     const file = join(dir, "big.txt");
-    const bytes = Buffer.alloc(MAX_TEXT_BYTES + 3 * 1024 * 1024, "b");
-    writeFileSync(file, bytes);
+    writeFileSync(file, Buffer.alloc(MAX_TEXT_BYTES + 1024, "b"));
     const result = readFileForViewer(dir, file);
     assert.ok(result.ok && result.kind === "text");
     assert.equal(result.truncated, true);
-    assert.equal(result.sha256, sha256Hex(bytes));
+    assert.equal(result.sha256, undefined);
+  });
+});
+
+test("readFileForViewer: a text file that isn't UTF-8 is not editable, so a save can't corrupt it", () => {
+  withTempDir((dir) => {
+    const file = join(dir, "latin1.txt");
+    // "café" in Latin-1: 0xE9 is not valid UTF-8 on its own.
+    writeFileSync(file, Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    const result = readFileForViewer(dir, file);
+    assert.ok(result.ok && result.kind === "text");
+    assert.equal(result.sha256, undefined);
+    assert.equal(result.notEditable, "encoding");
+
+    const write = writeTextFile(dir, file, "cafe\n", sha256Hex(Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])));
+    assert.equal(!write.ok && write.error, "not_editable");
+    assert.deepEqual([...readFileSync(file)], [0x63, 0x61, 0x66, 0xe9, 0x0a]);
   });
 });
 
