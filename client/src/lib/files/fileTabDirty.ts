@@ -23,6 +23,10 @@ export function isFileTabDirty(tabId: string): boolean {
   return dirtyTabs.has(tabId);
 }
 
+export function hasDirtyFileTabs(): boolean {
+  return dirtyTabs.size > 0;
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

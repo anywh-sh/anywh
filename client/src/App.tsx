@@ -35,6 +35,7 @@ import { FirstRun } from "@/components/firstrun/FirstRun";
 import { DownloadToasts } from "@/components/files/DownloadToasts";
 import { Toaster } from "@/components/ui/sonner";
 import { confirmCloseTab } from "@/lib/files/confirmDiscard";
+import { useUnsavedCloseGuard } from "@/hooks/files/useUnsavedCloseGuard";
 import { useDict } from "@/i18n";
 import { useActiveProfile } from "@/hooks/profiles/useActiveProfile";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -297,6 +298,12 @@ function AppShell() {
   // A downloaded update that hasn't been installed (Windows) installs as the
   // window closes.
   useInstallOnClose();
+  useUnsavedCloseGuard({
+    title: dict.panels.files.viewer.discardTitle,
+    body: dict.panels.files.viewer.quitBody,
+    discard: dict.panels.files.viewer.discard,
+    cancel: dict.common.cancel,
+  });
 
   // The title bar menu's "Check for updates" — bypasses the check cadence
   // (forceUpdateCheck, same as the removed Settings page's button did) and
