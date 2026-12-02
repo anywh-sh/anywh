@@ -62,6 +62,11 @@ function chatSocket() {
 function editorView(): EditorView {
   const content = document.querySelector(".cm-content");
   if (!(content instanceof HTMLElement)) throw new Error("no editor on screen");
+  // The editor takes focus when the file opens. With focus, every update
+  // syncs the DOM selection, and happy-dom answers that with a synchronous
+  // `selectionchange` (a browser fires it later) that re-enters the update.
+  // Nothing under test depends on focus, so it is dropped first.
+  content.blur();
   const view = EditorView.findFromDOM(content);
   if (!view) throw new Error("no editor view");
   return view;

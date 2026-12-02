@@ -13,7 +13,9 @@ const editorChrome = EditorView.theme({
     height: "100%",
     color: "var(--foreground)",
     backgroundColor: "var(--background)",
-    fontSize: "calc(12.5px * var(--font-scale-ratio))",
+    // The size the terminal and most editors default to: code is read
+    // here, not glanced at.
+    fontSize: "calc(14px * var(--font-scale-ratio))",
   },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": {
@@ -22,9 +24,17 @@ const editorChrome = EditorView.theme({
   },
   ".cm-content": { caretColor: "var(--foreground)", paddingBlock: "8px" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--foreground)" },
-  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-    backgroundColor: "var(--primary-soft)",
+  // One selection, drawn by CodeMirror's own layer: the browser's native
+  // highlight is hidden, or a partial line got both (two tints stacked) and
+  // a multi-line selection looked different from a word.
+  ".cm-content ::selection, .cm-line::selection, .cm-line ::selection": { backgroundColor: "transparent !important" },
+  ".cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--primary) 22%, transparent)" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+    backgroundColor: "color-mix(in srgb, var(--primary) 38%, transparent)",
   },
+  // Other occurrences of the selected word: an outline, never the
+  // selection's own fill, so the selection stays the one strong mark.
+  ".cm-selectionMatch": { backgroundColor: "transparent", outline: "1px solid color-mix(in srgb, var(--primary) 55%, transparent)" },
   ".cm-gutters": {
     backgroundColor: "var(--background)",
     color: "var(--text-faint)",

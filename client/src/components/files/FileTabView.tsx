@@ -28,10 +28,6 @@ interface FileTabViewProps {
   onPin: (tabId: string) => void;
 }
 
-// `react-markdown` doesn't virtualize — formatting something this big would
-// freeze the webview, so above this size a markdown file opens as source.
-const LARGE_MARKDOWN_BYTES = 200 * 1024;
-
 type Loaded = { kind: "loading" } | { kind: "error" } | { kind: "file"; result: FileReadResult };
 
 /** What the editor's document is measured against: the file as last read
@@ -54,9 +50,12 @@ function isMarkdown(path: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(path);
 }
 
-function breadcrumbSegments(root: string | null, path: string): string[] {
-  const relative = root && path.startsWith(`${root}/`) ? path.slice(root.length) : path;
-  return relative.split("/").filter(Boolean);
+/** The folder part and the file name of `path`, relative to the session's
+ * folder when it is inside it: `src/lib/` and `app.ts`. */
+function splitPath(root: string | null, path: string): { folder: string; name: string } {
+  const relative = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+  const cut = relative.lastIndexOf("/");
+  return cut === -1 ? { folder: "", name: relative } : { folder: relative.slice(0, cut + 1), name: relative.slice(cut + 1) };
 }
 
 /**
@@ -196,7 +195,9 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
         if (cancelled) return;
         if (result.kind === "text") {
           setBaseline(result.content, result.sha256);
-          setShowFormatted(isMarkdown(path) && result.content.length <= LARGE_MARKDOWN_BYTES);
+          // Markdown opens in the editor like any other file: the tab is for
+          // editing; the formatted view is one click away.
+          setShowFormatted(false);
           setFormattedText(result.content);
         }
         setLoaded({ kind: "file", result });
@@ -265,6 +266,15 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
   }, [profile, sessionId, path, setBaseline]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
+
+  // The caret is what says "this is editable": the editor takes focus the
+  // first time the file is on screen, so it is there blinking right away.
+  const focusedOnce = useRef(false);
+  useEffect(() => {
+    if (focusedOnce.current || !isVisible || loaded.kind !== "file" || loaded.result.kind !== "text") return;
+    focusedOnce.current = true;
+    editorRef.current?.focus();
+  }, [isVisible, loaded]);
 
   // Shown again after being hidden: catch up with whatever happened meanwhile.
   const wasVisible = useRef(isVisible);
@@ -365,22 +375,18 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
       });
   }, [profile, sessionId, path, setBaseline, updateDirty]);
 
-  const segments = breadcrumbSegments(root, path);
+  const { folder, name } = splitPath(root, path);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background" data-file-tab={path}>
       {isVisible && hasBeenVisible && <FileWatch profile={profile} sessionId={sessionId} path={path} onChanged={refresh} />}
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border-soft pr-1 pl-3">
-        <div className="scrollbar-thin min-w-0 flex-1 overflow-x-auto font-mono text-[10.5px] whitespace-nowrap text-text-faint">
-          {segments.map((segment, index) => (
-            <span key={`${segment}-${String(index)}`}>
-              {index > 0 && <span className="px-1">/</span>}
-              {/* The file itself reads a step brighter than the folders
-                * leading to it — the path is context, the name is the
-                * subject. */}
-              <span className={index === segments.length - 1 ? "text-muted-foreground" : undefined}>{segment}</span>
-            </span>
-          ))}
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-soft pr-1 pl-3">
+        {/* The path the way editors show it: the folder dimmed, the file
+          * name in full contrast. The folder gives up its width first. */}
+        <div className="flex min-w-0 flex-1 items-center font-mono text-xs whitespace-nowrap" title={path}>
+          {folder && <span className="min-w-0 truncate text-muted-foreground">{folder}</span>}
+          <span className="shrink-0 truncate text-foreground">{name}</span>
+          {dirty && <span className="ml-2 size-1.5 shrink-0 rounded-full bg-foreground" role="img" aria-label={copy.unsaved} />}
         </div>
         {textResult && isMarkdown(path) && (
           <Tooltip>

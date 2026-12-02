@@ -148,14 +148,18 @@ describe("file tabs", () => {
     await shot("file-tabs-02-agent-change");
   });
 
-  it("opens markdown formatted, beside the same tree", async () => {
+  it("opens markdown in the editor, with the formatted view one click away", async () => {
     const readme = await $('//button[normalize-space(.)="README.md"]');
     await readme.waitForExist({ timeout: 20000 });
     await readme.click();
-    const heading = await $('//h1[normalize-space(.)="Project"]');
-    await heading.waitForExist({ timeout: 20000 });
+    const content = await $(".cm-content");
+    await browser.waitUntil(async () => (await content.getText()).includes("# Project"), { timeout: 15000, timeoutMsg: "the markdown source never loaded" });
     // A single click replaced the preview: still two tabs.
     await expect((await $$('[role="tab"]')).length).toBe(2);
-    await shot("file-tabs-03-markdown");
+    await shot("file-tabs-03-markdown-source");
+
+    await $('[aria-label="View formatted"]').click();
+    await $('//h1[normalize-space(.)="Project"]').waitForExist({ timeout: 20000 });
+    await shot("file-tabs-04-markdown-formatted");
   });
 });
