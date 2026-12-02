@@ -358,8 +358,8 @@ export const ptBr: Dictionary = {
       title: "Arquivos",
       loading: "Carregando…",
       noFolder: "Esta sessão ainda não tem uma pasta",
-      showHidden: "Mostrar arquivos ocultos",
-      hideHidden: "Ocultar arquivos ocultos",
+      moreActions: "Mais ações",
+      showDotfiles: "Mostrar dotfiles",
       drop: {
         title: "solte para enviar ao dispositivo",
         toFolder: "para {folder}",

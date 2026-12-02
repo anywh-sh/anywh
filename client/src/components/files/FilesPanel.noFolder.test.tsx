@@ -30,8 +30,7 @@ function renderPanel(fileTabs: ReturnType<typeof makeFileTabs>) {
         activePath={null}
         onOpenFile={vi.fn()}
         onPathDeleted={vi.fn()}
-        onPathRenamed={vi.fn()}
-        onToggleMaximized={vi.fn()} onClose={vi.fn()} onOpenTerminal={vi.fn()} />
+        onPathRenamed={vi.fn()} onClose={vi.fn()} onOpenTerminal={vi.fn()} />
     </TooltipProvider>,
   );
 }

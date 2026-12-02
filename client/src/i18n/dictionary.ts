@@ -992,8 +992,8 @@ export interface Dictionary {
       title: string;
       loading: string;
       noFolder: string;
-      showHidden: string;
-      hideHidden: string;
+      moreActions: string;
+      showDotfiles: string;
       /** The drag-and-drop overlay. `toFolder` names the folder row under
        * the cursor; `toRoot` covers a drop anywhere else in the panel, which
        * lands in the session's own folder. */

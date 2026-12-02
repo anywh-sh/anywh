@@ -38,7 +38,7 @@ beforeEach(() => {
   confirmMock.mockReset();
   localStorage.clear();
   seedShellProfile();
-  relay = installFakeRelay("fake reply", { files: { root: ROOT, contents: { [FILE]: ORIGINAL, [`${ROOT}/README.md`]: "# Project\n" } } });
+  relay = installFakeRelay("fake reply", { files: { root: ROOT, contents: { [FILE]: ORIGINAL, [`${ROOT}/README.md`]: "# Project\n", [`${ROOT}/.env`]: "KEY=1\n" } } });
 });
 
 afterEach(() => {
@@ -274,5 +274,26 @@ describe("file tabs — closing", () => {
     confirmMock.mockResolvedValueOnce(true);
     await user.click(screen.getByRole("button", { name: closeLabel }));
     await vi.waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+  }, TEST_TIMEOUT);
+});
+
+describe("files pane — the tree's view options", () => {
+  it("hides dotfiles until \"Show dotfiles\" is checked in the pane's menu", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: en.shell.sidebar.newConversation }));
+    await screen.findByLabelText(en.chat.composer.placeholder);
+    chatSocket().emitMessage({ type: "cwd_state", cwd: ROOT, locked: false });
+    await vi.waitFor(() => expect(screen.getByLabelText(en.panels.openFiles)).toBeEnabled(), SLOW);
+    await user.click(screen.getByLabelText(en.panels.openFiles));
+    await screen.findByRole("button", { name: "README.md" }, SLOW);
+    expect(screen.queryByRole("button", { name: ".env" })).toBeNull();
+    // The pane is never maximized: its header has the menu and the close.
+    expect(screen.queryByRole("button", { name: en.panels.maximize })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: en.panels.files.moreActions }));
+    await user.click(await within(document.body).findByRole("menuitemcheckbox", { name: en.panels.files.showDotfiles }));
+
+    expect(await screen.findByRole("button", { name: ".env" }, SLOW)).toBeInTheDocument();
   }, TEST_TIMEOUT);
 });

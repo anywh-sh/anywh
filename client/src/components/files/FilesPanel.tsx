@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFilesWatch } from "@/hooks/files/useFilesWatch";
 import { trackFeature } from "@/lib/telemetry/instrument";
-import { Eye, EyeOff, FolderInput } from "lucide-react";
+import { Ellipsis, FolderInput } from "lucide-react";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { SessionPanel } from "@/components/shell/SessionPanel";
@@ -13,7 +14,6 @@ import type { useFileTabs } from "@/hooks/tabs/useFileTabs";
 import { listFiles, uploadFile } from "@/lib/relay/filesClient";
 import { physicalPositionToClientPoint } from "@/lib/dragDropPosition";
 import type { Profile } from "@/lib/profiles/profiles";
-import { cn } from "@/lib/utils";
 
 /** How often a panel with no folder asks again. The folder arrives on the
  * session's own socket, which this panel cannot see, so it asks the relay
@@ -34,7 +34,6 @@ interface FilesPanelProps {
   /** A file or folder deleted from the tree's menu — its open tabs close. */
   onPathDeleted: (path: string) => void;
   onPathRenamed: (oldPath: string, newPath: string) => void;
-  onToggleMaximized: () => void;
   onClose: () => void;
   /** "Open in terminal" on a folder row — owned by `App.tsx`, the only place
    * with both the terminal tabs and the dock state this needs to touch. */
@@ -145,7 +144,6 @@ export function FilesPanel({
   onOpenFile,
   onPathDeleted,
   onPathRenamed,
-  onToggleMaximized,
   onClose,
   onOpenTerminal,
 }: FilesPanelProps) {
@@ -201,31 +199,33 @@ export function FilesPanel({
   const { dirChanged } = useFilesWatch(profile, chatSessionId, watchedDirs, NO_FILES);
   const { containerRef: dropContainerRef, isDraggingOver, dropTargetPath } = useFilesDrop(profile, chatSessionId, copy.drop.failed);
 
-  const header = (
-    <div className="flex min-w-0 items-center">
-      {root && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setShowHidden((current) => !current)}
-              aria-label={showHidden ? copy.hideHidden : copy.showHidden}
-              className={cn("h-8 shrink-0 border-0 border-r border-border-soft hover:border-0 hover:border-r", showHidden && "text-foreground")}
-            >
-              {showHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+  const header = <div className="flex h-8 items-center px-2.5 font-mono text-[11px] text-muted-foreground">{copy.title}</div>;
+
+  // The tree's view options, behind one "more" button instead of a row of
+  // toggles. `modal={false}`: a modal Radix menu breaks focus in WKWebView.
+  const actions = root ? (
+    <DropdownMenu modal={false}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={copy.moreActions} className="h-full border-0 hover:border-0">
+              <Ellipsis className="size-3.5" />
             </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{showHidden ? copy.hideHidden : copy.showHidden}</TooltipContent>
-        </Tooltip>
-      )}
-      <div className="flex h-8 items-center px-2.5 font-mono text-[11px] text-muted-foreground">{copy.title}</div>
-    </div>
-  );
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{copy.moreActions}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end">
+        <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={(checked) => setShowHidden(checked)}>
+          {copy.showDotfiles}
+        </DropdownMenuCheckboxItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : undefined;
 
   if (!root) {
     return (
-      <SessionPanel maximized={maximized} onToggleMaximized={onToggleMaximized} onClose={onClose} headerExtra={header}>
+      <SessionPanel maximized={maximized} onClose={onClose} headerExtra={header}>
         <div className="flex h-full items-center justify-center px-4 text-center font-mono text-[11px] text-muted-foreground">
           {noFolder ? copy.noFolder : copy.loading}
         </div>
@@ -234,7 +234,7 @@ export function FilesPanel({
   }
 
   return (
-    <SessionPanel maximized={maximized} onToggleMaximized={onToggleMaximized} onClose={onClose} headerExtra={header}>
+    <SessionPanel maximized={maximized} onClose={onClose} actions={actions} headerExtra={header}>
       <div ref={dropContainerRef} className="relative h-full min-h-0">
         {/* Covers the panel instead of announcing itself in a strip at the
           * top: the drop target is the whole pane, so that is what should

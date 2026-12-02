@@ -455,7 +455,9 @@ export function installFakeRelay(
         const [first, ...rest] = path.slice(dir.length + 1).split("/");
         names.set(first, rest.length > 0 ? "dir" : "file");
       }
-      const entries = [...names].map(([name, kind]) => ({ name, path: `${dir}/${name}`, kind, size: 0, mtimeMs: 0 }));
+      // Same default as the relay: dotfiles stay out unless `all=1`.
+      const all = url.searchParams.get("all") === "1";
+      const entries = [...names].filter(([name]) => all || !name.startsWith(".")).map(([name, kind]) => ({ name, path: `${dir}/${name}`, kind, size: 0, mtimeMs: 0 }));
       return reply(200, { root: folder.root, path: dir, entries });
     }
     if (url.pathname === "/files/read") {

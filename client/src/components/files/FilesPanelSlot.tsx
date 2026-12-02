@@ -16,7 +16,6 @@ interface FilesPanelSlotProps {
   onOpenFile: (path: string, pinned: boolean) => void;
   onPathDeleted: (path: string) => void;
   onPathRenamed: (oldPath: string, newPath: string) => void;
-  onToggleMaximized: () => void;
   onClose: () => void;
   onOpenTerminal: (path: string) => void;
 }

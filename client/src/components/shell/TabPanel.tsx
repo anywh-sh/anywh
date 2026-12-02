@@ -223,7 +223,6 @@ function TabDock({ tab, profile, groupId, dock, terminalTabs, fileTabs, actions,
             onOpenFile={(path, pinned) => actions.onOpenFile(profile, tab.id, sessionId, path, pinned)}
             onPathDeleted={(path) => actions.onFilePathDeleted(sessionId, path)}
             onPathRenamed={(oldPath, newPath) => actions.onFilePathRenamed(sessionId, oldPath, newPath)}
-            onToggleMaximized={() => actions.onToggleMaximized(tab.id, "files")}
             onClose={() => actions.onClosePane(tab.id, "files")}
             onOpenTerminal={(path) => actions.onOpenTerminalAt(sessionId, path)}
           />

@@ -358,8 +358,8 @@ export const en: Dictionary = {
       title: "Files",
       loading: "Loading…",
       noFolder: "This session has no folder yet",
-      showHidden: "Show hidden files",
-      hideHidden: "Hide hidden files",
+      moreActions: "More actions",
+      showDotfiles: "Show dotfiles",
       drop: {
         title: "drop to send to the device",
         toFolder: "into {folder}",
