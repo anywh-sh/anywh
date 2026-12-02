@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -140,6 +140,35 @@ test("update(): a subdirectory created after the fact isn't auto-watched (only w
       writeFileSync(join(sub, "inner.txt"), "conteúdo");
       await delay(SETTLE_MS);
       assert.deepEqual(messages, []);
+    } finally {
+      session.close();
+    }
+  });
+});
+
+test("update(): a file replaced by rename (atomic save) keeps being watched afterwards", async () => {
+  // Editors and agent tools often save via temp file + rename over the
+  // original. inotify follows the old inode, so without re-arming, the first
+  // replacement would be the last change the open editor tab ever hears of.
+  await withTempDir(async (root) => {
+    const file = join(root, "atomic.ts");
+    writeFileSync(file, "v1");
+    const messages: FilesWatchMessage[] = [];
+    const session = new FilesWatchSession(root, (msg) => messages.push(msg));
+    try {
+      session.update([], [file]);
+      await delay(50);
+      writeFileSync(join(root, "atomic.ts.tmp"), "v2");
+      renameSync(join(root, "atomic.ts.tmp"), file);
+      await delay(SETTLE_MS);
+      assert.deepEqual(messages, [{ type: "file_changed", path: file }]);
+
+      writeFileSync(file, "v3");
+      await delay(SETTLE_MS);
+      assert.deepEqual(messages, [
+        { type: "file_changed", path: file },
+        { type: "file_changed", path: file },
+      ]);
     } finally {
       session.close();
     }
