@@ -23,6 +23,8 @@ const editorChrome = EditorView.theme({
     lineHeight: "1.6",
   },
   ".cm-content": { caretColor: "var(--foreground)", paddingBlock: "8px" },
+  // A little air between the line numbers and the code.
+  ".cm-line": { paddingLeft: "10px" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--foreground)" },
   // One selection, drawn by CodeMirror's own layer: the browser's native
   // highlight is hidden, or a partial line got both (two tints stacked) and

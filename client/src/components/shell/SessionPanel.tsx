@@ -3,6 +3,7 @@ import { Maximize2, Minimize2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDict } from "@/i18n";
+import { cn } from "@/lib/utils";
 
 interface SessionPanelProps {
   maximized: boolean;
@@ -10,6 +11,9 @@ interface SessionPanelProps {
   onToggleMaximized?: () => void;
   /** Controls of the pane's own, before the close button (a "more" menu). */
   actions?: ReactNode;
+  /** A rule under the header, for a pane whose content has none of its own
+   * at the top (the file tree; the terminal's tab strip draws its own). */
+  headerRule?: boolean;
   onClose: () => void;
   /** Content specific to the pane's kind, in the header — e.g. the
    * terminal's tab strip. The shell doesn't know what it is. */
@@ -73,14 +77,14 @@ export function PaneHeaderButtons({ maximized, onToggleMaximized, onClose, actio
  * panes, both owned by `SessionDock` since they act on the column, not on
  * an individual pane.
  */
-export function SessionPanel({ maximized, onToggleMaximized, onClose, actions, headerExtra, children }: SessionPanelProps) {
+export function SessionPanel({ maximized, onToggleMaximized, onClose, actions, headerRule = false, headerExtra, children }: SessionPanelProps) {
   return (
     <div className="relative flex h-full w-full min-w-0 flex-col bg-bg-chrome">
       {/* The header wears the chrome surface, like the title bar and the tab
         * strip above it — the panel's content is what should read as content.
         * No rules of its own: the panel is not a box, the plane's frame is the
         * one thing drawn around content. */}
-      <div className="flex shrink-0 items-center justify-between bg-bg-chrome">
+      <div className={cn("flex shrink-0 items-center justify-between bg-bg-chrome", headerRule && "border-b border-border-soft")}>
         <div className="min-w-0 flex-1">{headerExtra}</div>
         {/* Square, flush and the same height as the strip's own controls. */}
         <PaneHeaderButtons maximized={maximized} onToggleMaximized={onToggleMaximized} onClose={onClose} actions={actions} />

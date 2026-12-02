@@ -380,7 +380,10 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background" data-file-tab={path}>
       {isVisible && hasBeenVisible && <FileWatch profile={profile} sessionId={sessionId} path={path} onChanged={refresh} />}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-soft pr-1 pl-3">
+      {/* Same height and rule as the side panel's header beside it (32px of
+        * controls plus its 1px rule), so the two read as one bar across the
+        * window. */}
+      <div className="flex h-[33px] shrink-0 items-center gap-1 border-b border-border-soft pr-1 pl-3">
         {/* The path the way editors show it: the folder dimmed, the file
           * name in full contrast. The folder gives up its width first. */}
         <div className="flex min-w-0 flex-1 items-center font-mono text-xs whitespace-nowrap" title={path}>

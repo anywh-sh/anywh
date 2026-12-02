@@ -225,7 +225,7 @@ export function FilesPanel({
 
   if (!root) {
     return (
-      <SessionPanel maximized={maximized} onClose={onClose} headerExtra={header}>
+      <SessionPanel maximized={maximized} onClose={onClose} headerRule headerExtra={header}>
         <div className="flex h-full items-center justify-center px-4 text-center font-mono text-[11px] text-muted-foreground">
           {noFolder ? copy.noFolder : copy.loading}
         </div>
@@ -234,7 +234,7 @@ export function FilesPanel({
   }
 
   return (
-    <SessionPanel maximized={maximized} onClose={onClose} actions={actions} headerExtra={header}>
+    <SessionPanel maximized={maximized} onClose={onClose} actions={actions} headerRule headerExtra={header}>
       <div ref={dropContainerRef} className="relative h-full min-h-0">
         {/* Covers the panel instead of announcing itself in a strip at the
           * top: the drop target is the whole pane, so that is what should
