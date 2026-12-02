@@ -383,7 +383,11 @@ export const en: Dictionary = {
         readOnlyOldRelay: "Update anywh on this machine to edit files here.",
         discardTitle: "Discard unsaved changes?",
         discardBody: "\"{name}\" has edits that weren't saved.",
+        notUtf8: "This file isn't UTF-8 text, so it can't be edited here without damaging it.",
+        notEditable: "This file can't be edited here.",
+        tooLarge: "This is too large to save from here.",
         unsaved: "Unsaved changes",
+        quitBody: "Some open files have edits that weren't saved.",
         discard: "Discard",
       },
       tree: {

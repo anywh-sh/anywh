@@ -5,7 +5,7 @@ import { trackFeature } from "@/lib/telemetry/instrument";
 import { useFilesWatch } from "@/hooks/files/useFilesWatch";
 import { fetchRawFile, rawFileUrl, readFile, writeFile, type FileReadResult } from "@/lib/relay/filesClient";
 import { isTailnetProfile, type Profile } from "@/lib/profiles/profiles";
-import { CodeEditor, toEditorDoc, type CodeEditorHandle } from "@/lib/editor/CodeEditor";
+import { CodeEditor, type CodeEditorHandle } from "@/lib/editor/CodeEditor";
 import { setFileTabDirty } from "@/lib/files/fileTabDirty";
 import { formatBytes } from "@/lib/format/bytes";
 import { MarkdownContent } from "@/components/chat/MarkdownContent";
@@ -37,7 +37,10 @@ type Loaded = { kind: "loading" } | { kind: "error" } | { kind: "file"; result: 
 /** What the editor's document is measured against: the file as last read
  * from (or written to) disk. */
 interface Baseline {
-  doc: Text;
+  /** Built lazily by the editor (`toDoc`), so it is split on the same line
+   * separator as the live document — or a mixed-EOL file would never read
+   * as clean again. */
+  doc: Text | null;
   text: string;
   /** Absent from a relay older than saving — the tab is read-only then. */
   sha256: string | undefined;
@@ -93,12 +96,16 @@ function RawImage({ profile, sessionId, path, mtimeMs }: { profile: Profile; ses
  * connection, and catches up with one read when it is shown again. */
 function FileWatch({ profile, sessionId, path, onChanged }: { profile: Profile; sessionId: string; path: string; onChanged: () => void }) {
   const files = useStableArray(path);
-  const { fileChanged } = useFilesWatch(profile, sessionId, NO_DIRS, files);
+  const { fileChanged, opened } = useFilesWatch(profile, sessionId, NO_DIRS, files);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   useEffect(() => {
     if (fileChanged && fileChanged.path === path) onChangedRef.current();
   }, [fileChanged, path]);
+  // Whatever happened before this connection was watching went unannounced.
+  useEffect(() => {
+    if (opened > 0) onChangedRef.current();
+  }, [opened]);
   return null;
 }
 
@@ -168,13 +175,21 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
   );
 
   const setBaseline = useCallback((text: string, sha256: string | undefined) => {
-    baselineRef.current = { doc: toEditorDoc(text), text, sha256 };
+    baselineRef.current = { doc: null, text, sha256 };
   }, []);
 
   // First load, once the tab is first shown — a restored tab that is never
-  // looked at costs nothing.
+  // looked at costs nothing. Only once: after that (the file renamed under
+  // the tab, say) the editor keeps its document, and `refresh` reconciles it
+  // with the disk like any other change.
+  const firstLoadStarted = useRef(false);
   useEffect(() => {
     if (!hasBeenVisible) return;
+    if (firstLoadStarted.current) {
+      refreshRef.current();
+      return;
+    }
+    firstLoadStarted.current = true;
     let cancelled = false;
     readFile(profile, sessionId, path)
       .then((result) => {
@@ -187,19 +202,28 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
         setLoaded({ kind: "file", result });
       })
       .catch(() => {
-        if (!cancelled) setLoaded({ kind: "error" });
+        if (cancelled) return;
+        firstLoadStarted.current = false;
+        setLoaded({ kind: "error" });
       });
     return () => {
+      // An unmount, or the path changing before the read came back: the
+      // next run starts over.
+      if (cancelled) return;
       cancelled = true;
+      if (!baselineRef.current) firstLoadStarted.current = false;
     };
   }, [hasBeenVisible, profile, sessionId, path, setBaseline]);
 
   /** Re-reads the file after the watch says it changed (or the tab is shown
    * again) and brings the editor in line with the disk. */
   const refreshInFlight = useRef(false);
+  const savingRef = useRef(false);
   const refreshQueued = useRef(false);
   const refresh = useCallback(() => {
-    if (refreshInFlight.current) {
+    // The watch echo of a save in flight: answered once the save is, so it
+    // is compared against the new baseline instead of flashing a conflict.
+    if (refreshInFlight.current || savingRef.current) {
       refreshQueued.current = true;
       return;
     }
@@ -252,16 +276,29 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
   const onEditorChange = useCallback(
     (doc: Text) => {
       const baseline = baselineRef.current;
-      updateDirty(baseline ? !doc.eq(baseline.doc) : true);
+      if (!baseline) {
+        updateDirty(true);
+        return;
+      }
+      baseline.doc ??= editorRef.current?.toDoc(baseline.text) ?? null;
+      updateDirty(baseline.doc ? !doc.eq(baseline.doc) : doc.toString() !== baseline.text);
     },
     [updateDirty],
   );
 
+  /** The relay's refusal codes, in words; anything else as it came. */
+  const saveErrorText = (code: string): string => {
+    if (code === "not_editable") return copy.notEditable;
+    if (code === "too_large") return copy.tooLarge;
+    return code;
+  };
+
   const writeWith = useCallback(
     async (baseSha256: string) => {
       const editor = editorRef.current;
-      if (!editor) return;
+      if (!editor || savingRef.current) return;
       const text = editor.getText();
+      savingRef.current = true;
       setSaving(true);
       setSaveError(null);
       try {
@@ -277,14 +314,20 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
         if (result.reason === "conflict") setExternal({ kind: "changed", sha256: result.sha256 });
         else if (result.reason === "not_found") setExternal({ kind: "deleted" });
         else if (result.reason === "unsupported") setUnsupported(true);
-        else setSaveError(result.error);
+        else setSaveError(saveErrorText(result.error));
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : String(error));
       } finally {
+        savingRef.current = false;
         setSaving(false);
+        if (refreshQueued.current) {
+          refreshQueued.current = false;
+          refreshRef.current();
+        }
       }
     },
-    [profile, sessionId, path, setBaseline, updateDirty],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- saveErrorText only reads the copy
+    [profile, sessionId, path, setBaseline, updateDirty, copy],
   );
 
   const result = loaded.kind === "file" ? loaded.result : null;
@@ -293,11 +336,11 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
 
   const save = useCallback(() => {
     const baseline = baselineRef.current;
-    if (readOnly || saving || !dirtyRef.current || !baseline?.sha256) return;
+    if (readOnly || savingRef.current || !dirtyRef.current || !baseline?.sha256) return;
     // A known conflict is resolved by choosing, not by saving again blindly.
     if (external?.kind === "changed") return;
     void writeWith(baseline.sha256);
-  }, [readOnly, saving, external, writeWith]);
+  }, [readOnly, external, writeWith]);
 
   const overwrite = useCallback(() => {
     if (external?.kind !== "changed" || !external.sha256) return;
@@ -313,7 +356,7 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
         }
         setBaseline(fresh.content, fresh.sha256);
         setExternal(null);
-        editorRef.current?.applyExternal(fresh.content, true);
+        editorRef.current?.applyExternal(fresh.content, true, { resetHistory: true });
         setFormattedText(fresh.content);
         updateDirty(false);
       })
@@ -382,7 +425,8 @@ export function FileTabView({ profile, tabId, sessionId, path, root, isVisible, 
       {external?.kind === "deleted" && <Notice tone="warn">{copy.deleted}</Notice>}
       {saveError && <Notice tone="warn">{copy.saveFailed.replace("{error}", saveError)}</Notice>}
       {textResult?.truncated && <Notice>{copy.truncatedReadOnly}</Notice>}
-      {textResult && !textResult.truncated && (unsupported || textResult.sha256 === undefined) && <Notice>{copy.readOnlyOldRelay}</Notice>}
+      {textResult && !textResult.truncated && textResult.notEditable === "encoding" && <Notice>{copy.notUtf8}</Notice>}
+      {textResult && !textResult.truncated && !textResult.notEditable && (unsupported || textResult.sha256 === undefined) && <Notice>{copy.readOnlyOldRelay}</Notice>}
       <div className="relative min-h-0 flex-1">
         {loaded.kind === "loading" && <div className="flex h-full items-center justify-center font-mono text-[11px] text-muted-foreground">{copy.loading}</div>}
         {loaded.kind === "error" && <div className="flex h-full items-center justify-center font-mono text-[11px] text-destructive">{copy.failed}</div>}

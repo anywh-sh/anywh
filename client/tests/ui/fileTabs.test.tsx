@@ -104,6 +104,39 @@ describe("file tabs — open, edit, save", () => {
     expect(tabs[1]).toHaveAttribute("aria-selected", "true");
     // A single click opens a preview: italic, replaced by the next one.
     expect(within(tabs[1]).getByText("app.ts")).toHaveClass("italic");
+    // The file tab has no connection of its own to report as lost: the
+    // status bar speaks of its session, which is connected.
+    expect(screen.queryByText(en.shell.titleBar.reconnecting)).toBeNull();
+  }, TEST_TIMEOUT);
+
+  it("a file with mixed line endings reads as clean again once saved, and keeps its endings", async () => {
+    const mixed = "first\r\nsecond\nthird\r\n";
+    if (relay.files) relay.files.contents[FILE] = mixed;
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: en.shell.sidebar.newConversation }));
+    await screen.findByLabelText(en.chat.composer.placeholder);
+    chatSocket().emitMessage({ type: "cwd_state", cwd: ROOT, locked: false });
+    await vi.waitFor(() => expect(screen.getByLabelText(en.panels.openFiles)).toBeEnabled(), SLOW);
+    await user.click(screen.getByLabelText(en.panels.openFiles));
+    await user.click(await screen.findByRole("button", { name: "src" }, SLOW));
+    await user.click(await screen.findByRole("button", { name: "app.ts" }, SLOW));
+    await vi.waitFor(() => expect(document.querySelector(".cm-content")).not.toBeNull(), SLOW);
+
+    typeAtStart("zero");
+    const fileTab = screen.getAllByRole("tab")[1];
+    expect(await within(fileTab).findByLabelText(viewer.unsaved)).toBeInTheDocument();
+    // Erasing the edit brings the document back to the file on disk: clean,
+    // which only holds if the baseline splits lines the way the editor does.
+    editorView().dispatch({ changes: { from: 0, to: 4 }, userEvent: "delete" });
+    await vi.waitFor(() => expect(within(fileTab).queryByLabelText(viewer.unsaved)).toBeNull());
+
+    typeAtStart("zero");
+    await user.click(screen.getByRole("button", { name: viewer.save }));
+
+    await vi.waitFor(() => expect(relay.fileWrites).toHaveLength(1));
+    expect(relay.fileWrites[0].content).toBe(`zero${mixed}`);
+    await vi.waitFor(() => expect(within(fileTab).queryByLabelText(viewer.unsaved)).toBeNull());
   }, TEST_TIMEOUT);
 
   it("an edit marks the tab unsaved and keeps it; saving sends the hash the file was read with", async () => {
@@ -174,6 +207,9 @@ describe("file tabs — changes made on disk by an agent", () => {
 
     await user.click(screen.getByRole("button", { name: viewer.reload }));
     await vi.waitFor(() => expect(editorText()).toBe(agentVersion), SLOW);
+    // The discarded draft is gone for good: undo doesn't bring it back.
+    undo(editorView());
+    expect(editorText()).toBe(agentVersion);
     expect(screen.queryByText(viewer.changedOnDisk)).toBeNull();
     expect(within(screen.getAllByRole("tab")[1]).queryByLabelText(viewer.unsaved)).toBeNull();
   }, TEST_TIMEOUT);

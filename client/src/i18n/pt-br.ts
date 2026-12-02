@@ -383,7 +383,11 @@ export const ptBr: Dictionary = {
         readOnlyOldRelay: "Atualize o anywh nesta máquina para editar arquivos aqui.",
         discardTitle: "Descartar alterações não salvas?",
         discardBody: "\"{name}\" tem edições que não foram salvas.",
+        notUtf8: "Este arquivo não é texto UTF-8, então não dá para editar aqui sem estragá-lo.",
+        notEditable: "Este arquivo não pode ser editado aqui.",
+        tooLarge: "Grande demais para salvar daqui.",
         unsaved: "Alterações não salvas",
+        quitBody: "Alguns arquivos abertos têm edições que não foram salvas.",
         discard: "Descartar",
       },
       tree: {

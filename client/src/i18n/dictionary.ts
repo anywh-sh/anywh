@@ -1020,7 +1020,11 @@ export interface Dictionary {
         readOnlyOldRelay: string;
         discardTitle: string;
         discardBody: string;
+        notUtf8: string;
+        notEditable: string;
+        tooLarge: string;
         unsaved: string;
+        quitBody: string;
         discard: string;
       };
       tree: {

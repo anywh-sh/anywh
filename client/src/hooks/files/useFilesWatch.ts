@@ -21,6 +21,10 @@ export interface ChangeSignal {
 export function useFilesWatch(profile: Profile, sessionId: string, dirs: string[], files: string[]) {
   const [dirChanged, setDirChanged] = useState<ChangeSignal | null>(null);
   const [fileChanged, setFileChanged] = useState<ChangeSignal | null>(null);
+  // Counts connections that opened: a change made while the socket was down
+  // (or before it first opened) was never announced, so a user that must not
+  // miss one re-reads when this moves.
+  const [opened, setOpened] = useState(0);
   const tokenRef = useRef(0);
   const dirsFilesRef = useRef({ dirs, files });
   dirsFilesRef.current = { dirs, files };
@@ -52,7 +56,10 @@ export function useFilesWatch(profile: Profile, sessionId: string, dirs: string[
           socket = ws;
           sendRef.current = () => sendWatchState(ws);
 
-          ws.addEventListener("open", () => sendWatchState(ws));
+          ws.addEventListener("open", () => {
+            sendWatchState(ws);
+            setOpened((count) => count + 1);
+          });
           ws.addEventListener("message", (event) => {
             let parsed: unknown;
             try {
@@ -99,6 +106,6 @@ export function useFilesWatch(profile: Profile, sessionId: string, dirs: string[
     sendRef.current();
   }, [dirs, files]);
 
-  return { dirChanged, fileChanged };
+  return { dirChanged, fileChanged, opened };
 }
 

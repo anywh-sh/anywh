@@ -22,7 +22,19 @@ export interface FilesListResult {
 }
 
 export type FileReadResult =
-  | { kind: "text"; path: string; content: string; size: number; mtimeMs: number; truncated: boolean; sha256?: string }
+  | {
+      kind: "text";
+      path: string;
+      content: string;
+      size: number;
+      mtimeMs: number;
+      truncated: boolean;
+      /** What a save must be based on. Absent when the file can't be saved
+       * from the editor: truncated, not UTF-8 (`notEditable`), or a relay
+       * from before saving existed. */
+      sha256?: string;
+      notEditable?: "encoding";
+    }
   | { kind: "image"; path: string; size: number; mtimeMs: number; mime: string }
   | { kind: "binary"; path: string; size: number; mtimeMs: number };
 
