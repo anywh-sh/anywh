@@ -125,8 +125,10 @@ describe("file tabs", () => {
     await content.waitForExist({ timeout: 20000 });
     await browser.waitUntil(async () => (await content.getText()).includes("loadSettings"), { timeout: 15000, timeoutMsg: "the file never loaded" });
 
-    const tabs = await $$('[role="tab"]');
-    const titles = await Promise.all(tabs.map((tab) => tab.getText()));
+    // This WebdriverIO's element array wraps `map` in a promise of its own,
+    // so the titles are read one by one instead.
+    const titles = [];
+    for (const tab of await $$('[role="tab"]')) titles.push(await tab.getText());
     await expect(titles.length).toBe(2);
     await expect(titles[1]).toContain("app.ts");
     // Highlighted by the theme: a keyword span with a resolved colour.
