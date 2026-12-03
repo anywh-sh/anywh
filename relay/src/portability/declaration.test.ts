@@ -2,6 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { listDeclaredServers, mergeDeclaration, parseDeclaration, pickPortableKeys } from "./declaration.js";
 
+// The TOML parser builds null-prototype objects (a guard against prototype
+// pollution), which a strict deep-equal against an object literal rejects
+// even when every value matches. Assertions compare values, so they read a
+// plain copy.
+function parsePlainToml(text: string): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(parseDeclaration(text, "toml"))) as Record<string, unknown>;
+}
+
 // Verbatim shape of a real ~/.codex/config.toml (codex-cli 0.154.0): two
 // portable scalars and one per-project trust entry keyed by an absolute
 // path from the machine that wrote it.
@@ -32,7 +40,7 @@ test("mergeDeclaration: TOML — carried keys land, the destination's own keys s
 trust_level = "trusted"
 `;
   const merged = mergeDeclaration(destination, { model: "gpt-5.6-terra", mcp_servers: { sentry: { url: "https://mcp.sentry.dev/mcp" } } }, "toml");
-  const parsed = parseDeclaration(merged, "toml");
+  const parsed = parsePlainToml(merged);
   assert.equal(parsed.model, "gpt-5.6-terra", "a carried key replaces the destination's");
   assert.deepEqual(parsed.mcp_servers, { sentry: { url: "https://mcp.sentry.dev/mcp" } });
   assert.deepEqual(parsed.projects, { "/srv/other": { trust_level: "trusted" } }, "the destination's own trust entry is untouched");
@@ -43,7 +51,7 @@ test("mergeDeclaration: a server table replaces wholesale rather than deep-mergi
   // configuration neither machine ever had.
   const destination = '[mcp_servers.sentry]\nurl = "https://old.example/mcp"\nbearer_token_env_var = "OLD"\n';
   const merged = mergeDeclaration(destination, { mcp_servers: { sentry: { url: "https://new.example/mcp" } } }, "toml");
-  assert.deepEqual(parseDeclaration(merged, "toml").mcp_servers, { sentry: { url: "https://new.example/mcp" } });
+  assert.deepEqual(parsePlainToml(merged).mcp_servers, { sentry: { url: "https://new.example/mcp" } });
 });
 
 test("mergeDeclaration: JSON — one key merged into a file full of machine state", () => {
@@ -60,14 +68,14 @@ test("mergeDeclaration: JSON — one key merged into a file full of machine stat
 
 test("mergeDeclaration: an empty destination is the common case — a fresh home", () => {
   const merged = mergeDeclaration("", { mcp_servers: { sentry: { url: "https://x" } } }, "toml");
-  assert.deepEqual(parseDeclaration(merged, "toml"), { mcp_servers: { sentry: { url: "https://x" } } });
+  assert.deepEqual(parsePlainToml(merged), { mcp_servers: { sentry: { url: "https://x" } } });
 });
 
 test("mergeDeclaration: a destination that doesn't parse is replaced, not appended to", () => {
   // Appending to a file the CLI can't read would leave it unreadable and
   // blame the feature that touched it last.
   const merged = mergeDeclaration("this is not valid toml at all ][", { model: "x" }, "toml");
-  assert.deepEqual(parseDeclaration(merged, "toml"), { model: "x" });
+  assert.deepEqual(parsePlainToml(merged), { model: "x" });
 });
 
 test("parseDeclaration: a missing or non-object file reads as nothing to carry", () => {
