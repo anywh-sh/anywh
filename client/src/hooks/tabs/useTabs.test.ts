@@ -536,7 +536,7 @@ describe("useTabs — file tabs", () => {
     act(() => result.current.restoreTabs(persisted.tabs, persisted.activeTabId));
 
     const fileTab = result.current.tabs.find((tab) => tab.file);
-    expect(fileTab?.file).toEqual({ sessionId: "s1", path: "/repo/a.ts", preview: true });
+    expect(fileTab?.file).toMatchObject({ sessionId: "s1", path: "/repo/a.ts", preview: true });
     expect(result.current.groups[0].tabIds).toEqual(["s1", fileTab?.id]);
     expect(result.current.activeTabId).toBe(fileTab?.id);
   });
@@ -560,3 +560,4 @@ describe("useTabs — file tabs", () => {
     expect(result.current.tabs.map((tab) => tab.id)).toEqual(["s1"]);
   });
 });
+

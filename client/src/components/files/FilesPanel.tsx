@@ -150,10 +150,7 @@ export function FilesPanel({
   const dict = useDict();
   const copy = dict.panels.files;
   useEffect(() => trackFeature("files_panel"), []);
-  const { expanded, root } = fileTabs.getTabs(chatSessionId);
-  // Not persisted — same as the terminal's tab list, this is view state, not
-  // worth surviving a restart. Defaults to filtered.
-  const [showHidden, setShowHidden] = useState(false);
+  const { expanded, root, showHidden } = fileTabs.getTabs(chatSessionId);
   // Whether the relay has said the session has no folder (yet), as opposed to
   // not having answered. The panel can be open before the folder exists — the
   // toggle does not wait for one — and says so instead of a spinner that
@@ -197,6 +194,22 @@ export function FilesPanel({
   // (not inside any expanded subfolder) never surface without a full reopen.
   const watchedDirs = useMemo(() => (root ? [root, ...expanded] : expanded), [root, expanded]);
   const { dirChanged } = useFilesWatch(profile, chatSessionId, watchedDirs, NO_FILES);
+  // Stable for the life of the pane, reading the latest props through a ref:
+  // the callers rebuild these every render (a resize renders every frame),
+  // and the tree is `memo`'d on them.
+  const latest = useRef({ fileTabs, chatSessionId, onOpenFile, onPathDeleted, onPathRenamed, onOpenTerminal });
+  latest.current = { fileTabs, chatSessionId, onOpenFile, onPathDeleted, onPathRenamed, onOpenTerminal };
+  const treeCallbacks = useMemo(
+    () => ({
+      onToggleExpand: (path: string) => latest.current.fileTabs.toggleExpanded(latest.current.chatSessionId, path),
+      onOpenPreview: (path: string) => latest.current.onOpenFile(path, false),
+      onOpenPinned: (path: string) => latest.current.onOpenFile(path, true),
+      onFileDeleted: (path: string) => latest.current.onPathDeleted(path),
+      onFileRenamed: (oldPath: string, newPath: string) => latest.current.onPathRenamed(oldPath, newPath),
+      onOpenTerminal: (path: string) => latest.current.onOpenTerminal(path),
+    }),
+    [],
+  );
   const { containerRef: dropContainerRef, isDraggingOver, dropTargetPath } = useFilesDrop(profile, chatSessionId, copy.drop.failed);
 
   const header = <div className="flex h-8 items-center px-2.5 font-mono text-[11px] text-muted-foreground">{copy.title}</div>;
@@ -216,7 +229,7 @@ export function FilesPanel({
         <TooltipContent side="bottom">{copy.moreActions}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end">
-        <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={(checked) => setShowHidden(checked)}>
+        <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={(checked) => fileTabs.setShowHidden(chatSessionId, checked)}>
           {copy.showDotfiles}
         </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
@@ -261,12 +274,12 @@ export function FilesPanel({
           activePath={activePath}
           showHidden={showHidden}
           changedDir={dirChanged}
-          onToggleExpand={(path) => fileTabs.toggleExpanded(chatSessionId, path)}
-          onOpenPreview={(path) => onOpenFile(path, false)}
-          onOpenPinned={(path) => onOpenFile(path, true)}
-          onFileDeleted={onPathDeleted}
-          onFileRenamed={onPathRenamed}
-          onOpenTerminal={onOpenTerminal}
+          onToggleExpand={treeCallbacks.onToggleExpand}
+          onOpenPreview={treeCallbacks.onOpenPreview}
+          onOpenPinned={treeCallbacks.onOpenPinned}
+          onFileDeleted={treeCallbacks.onFileDeleted}
+          onFileRenamed={treeCallbacks.onFileRenamed}
+          onOpenTerminal={treeCallbacks.onOpenTerminal}
           dropTargetPath={dropTargetPath}
         />
       </div>

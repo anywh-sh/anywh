@@ -41,14 +41,14 @@ describe("useFileTabs — expanded directories", () => {
 describe("useFileTabs — syncRoot", () => {
   it("starts empty for a session that was never touched", () => {
     const { result } = renderHook(() => useFileTabs());
-    expect(result.current.getTabs("t1")).toEqual({ expanded: [], root: null });
+    expect(result.current.getTabs("t1")).toEqual({ expanded: [], root: null, showHidden: false });
   });
 
   it("the first call just records the root without touching anything else", () => {
     const { result } = renderHook(() => useFileTabs());
     act(() => result.current.toggleExpanded("t1", "/repo/src"));
     act(() => result.current.syncRoot("t1", "/repo"));
-    expect(result.current.getTabs("t1")).toEqual({ expanded: ["/repo/src"], root: "/repo" });
+    expect(result.current.getTabs("t1")).toEqual({ expanded: ["/repo/src"], root: "/repo", showHidden: false });
   });
 
   it("a matching root on a later call is a no-op", () => {
@@ -64,7 +64,7 @@ describe("useFileTabs — syncRoot", () => {
     act(() => result.current.syncRoot("t1", "/repo-a"));
     act(() => result.current.toggleExpanded("t1", "/repo-a/dir"));
     act(() => result.current.syncRoot("t1", "/repo-b"));
-    expect(result.current.getTabs("t1")).toEqual({ expanded: [], root: "/repo-b" });
+    expect(result.current.getTabs("t1")).toEqual({ expanded: [], root: "/repo-b", showHidden: false });
   });
 });
 
@@ -82,13 +82,13 @@ describe("useFileTabs — persistence and removeSession", () => {
       JSON.stringify({ t1: { open: [{ path: "/a.ts", pinned: true }], activePath: "/a.ts", expanded: ["/dir"], treeWidth: 180, root: "/repo" } }),
     );
     const { result } = renderHook(() => useFileTabs());
-    expect(result.current.getTabs("t1")).toEqual({ expanded: ["/dir"], root: "/repo" });
+    expect(result.current.getTabs("t1")).toEqual({ expanded: ["/dir"], root: "/repo", showHidden: false });
   });
 
   it("removeSession drops the session's entry entirely", () => {
     const { result } = renderHook(() => useFileTabs());
     act(() => result.current.toggleExpanded("t1", "/dir"));
     act(() => result.current.removeSession("t1"));
-    expect(result.current.getTabs("t1")).toEqual({ expanded: [], root: null });
+    expect(result.current.getTabs("t1")).toEqual({ expanded: [], root: null, showHidden: false });
   });
 });

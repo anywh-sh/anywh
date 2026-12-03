@@ -330,6 +330,9 @@ export const TabPanel = memo(function TabPanel({
     const file = tab.file;
     const view = (
       <FileTabViewSlot
+        // A preview tab replaced by another file keeps its id (and side
+        // panel) but not its editor: `view` changes then, never on a rename.
+        key={file.view ?? tab.id}
         profile={profile}
         tabId={tab.id}
         sessionId={file.sessionId}

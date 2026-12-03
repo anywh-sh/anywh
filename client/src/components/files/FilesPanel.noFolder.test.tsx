@@ -18,7 +18,7 @@ const profile = { id: "default", label: "Default", host: "127.0.0.1", relayPort:
 
 function makeFileTabs() {
   return {
-    getTabs: () => ({ expanded: [], root: null }),
+    getTabs: () => ({ expanded: [], root: null, showHidden: false }),
     syncRoot: vi.fn(),
   } as unknown as ReturnType<typeof useFileTabs> & { syncRoot: ReturnType<typeof vi.fn> };
 }

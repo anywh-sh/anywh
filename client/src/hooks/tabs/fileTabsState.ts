@@ -49,7 +49,7 @@ function newFileTab(request: OpenFileTabRequest): Tab {
     isRunning: false,
     hasBackgroundJob: false,
     isNew: false,
-    file: { sessionId: request.sessionId, path: request.path, preview: !request.pinned },
+    file: { sessionId: request.sessionId, path: request.path, preview: !request.pinned, view: crypto.randomUUID() },
   };
 }
 
@@ -79,12 +79,13 @@ export function openFileTabInState(state: TabsState, request: OpenFileTabRequest
       return candidate?.file?.preview === true && candidate.file.sessionId === request.sessionId;
     });
     if (previewId !== undefined) {
+      // The preview tab itself stays — same id, so its panel and side panel
+      // are not remounted (no flash of the tree) — and shows the new file
+      // under a new `view`, so the editor starts over.
       return {
         ...state,
-        tabs: state.tabs.map((t) => (t.id === previewId ? tab : t)),
-        groups: state.groups.map((group) =>
-          group.id === targetGroup.id ? { ...group, tabIds: group.tabIds.map((tabId) => (tabId === previewId ? id : tabId)), activeTabId: id } : group,
-        ),
+        tabs: state.tabs.map((t) => (t.id === previewId ? { ...tab, id: previewId } : t)),
+        groups: state.groups.map((group) => (group.id === targetGroup.id ? { ...group, activeTabId: previewId } : group)),
         focusedGroupId: targetGroup.id,
       };
     }

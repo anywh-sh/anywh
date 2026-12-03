@@ -43,7 +43,7 @@ describe("openFileTabInState", () => {
     expect(next.groups).toHaveLength(2);
     const tab = next.tabs.find((t) => t.id === id);
     expect(tab?.title).toBe("a.ts");
-    expect(tab?.file).toEqual({ sessionId: "s1", path: "/repo/a.ts", preview: true });
+    expect(tab?.file).toMatchObject({ sessionId: "s1", path: "/repo/a.ts", preview: true });
   });
 
   it("follows the origin into another group", () => {
@@ -56,10 +56,15 @@ describe("openFileTabInState", () => {
     let s = open(state([["s1", "s2"]]), "s1", "/repo/a.ts");
     s = { ...s, groups: s.groups.map((g) => ({ ...g, activeTabId: "s1" })) };
     const previewId = idOf(s, "/repo/a.ts");
+    const firstView = findFileTab(s, "s1", "/repo/a.ts")?.file?.view;
     s = open(s, "s1", "/repo/b.ts");
-    expect(s.groups[0].tabIds).toEqual(["s1", idOf(s, "/repo/b.ts"), "s2"]);
-    expect(s.tabs.some((t) => t.id === previewId)).toBe(false);
+    // Same tab (no remount of its panel), now on the other file, with a new
+    // view so the editor under it starts over.
+    expect(s.groups[0].tabIds).toEqual(["s1", previewId, "s2"]);
+    expect(idOf(s, "/repo/b.ts")).toBe(previewId);
+    expect(s.groups[0].activeTabId).toBe(previewId);
     expect(findFileTab(s, "s1", "/repo/a.ts")).toBeUndefined();
+    expect(findFileTab(s, "s1", "/repo/b.ts")?.file?.view).not.toBe(firstView);
   });
 
   it("a pinned tab is never the one a single click replaces", () => {
@@ -111,12 +116,16 @@ describe("pin, lookup and rename", () => {
   it("a renamed file keeps its tab — same id, so the editor under it stays mounted — under the new path", () => {
     const s = open(state([["s1"]]), "s1", "/repo/a.ts", true);
     const id = idOf(s, "/repo/a.ts");
+    const viewBefore = findFileTab(s, "s1", "/repo/a.ts")?.file?.view;
     const next = renameFileTabInState(s, "s1", "/repo/a.ts", "/repo/b.ts");
     expect(next.groups[0].tabIds).toEqual(["s1", id]);
     expect(next.groups[0].activeTabId).toBe(id);
     const tab = next.tabs.find((t) => t.id === id);
     expect(tab?.title).toBe("b.ts");
     expect(tab?.file?.path).toBe("/repo/b.ts");
+    // A rename is the same document: the editor under it is kept.
+    expect(viewBefore).toBeDefined();
+    expect(tab?.file?.view).toBe(viewBefore);
     // A new file created at the old path later is a tab of its own.
     const reopened = open(next, "s1", "/repo/a.ts", true);
     expect(idOf(reopened, "/repo/a.ts")).not.toBe(id);

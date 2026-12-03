@@ -8,10 +8,13 @@ interface FileTabsState {
    * `null` until the first fetch resolves. Used by `syncRoot` to notice the
    * session's cwd changed since last time. */
   root: string | null;
+  /** "Show dotfiles" in the pane's menu — per session, so it holds across
+   * the session's tab and its file tabs (each mounts its own pane). */
+  showHidden: boolean;
 }
 
 const STORAGE_KEY = "anywh:file-tabs";
-const EMPTY_STATE: FileTabsState = { expanded: [], root: null };
+const EMPTY_STATE: FileTabsState = { expanded: [], root: null, showHidden: false };
 
 type FileTabsMap = Record<string, FileTabsState>;
 
@@ -23,7 +26,10 @@ function loadPersisted(): FileTabsMap {
     // files open as tabs of their own now, so only the tree's state is kept.
     const parsed = JSON.parse(raw) as Record<string, Partial<FileTabsState>>;
     return Object.fromEntries(
-      Object.entries(parsed).map(([id, entry]) => [id, { expanded: Array.isArray(entry.expanded) ? entry.expanded : [], root: typeof entry.root === "string" ? entry.root : null }]),
+      Object.entries(parsed).map(([id, entry]) => [
+        id,
+        { expanded: Array.isArray(entry.expanded) ? entry.expanded : [], root: typeof entry.root === "string" ? entry.root : null, showHidden: entry.showHidden === true },
+      ]),
     );
   } catch {
     return {};
@@ -81,7 +87,15 @@ export function useFileTabs() {
       const existing = prev[tabId] ?? EMPTY_STATE;
       if (existing.root === newRoot) return prev;
       if (existing.root === null) return { ...prev, [tabId]: { ...existing, root: newRoot } };
-      return { ...prev, [tabId]: { ...EMPTY_STATE, root: newRoot } };
+      return { ...prev, [tabId]: { ...EMPTY_STATE, root: newRoot, showHidden: existing.showHidden } };
+    });
+  }, []);
+
+  const setShowHidden = useCallback((tabId: string, showHidden: boolean) => {
+    setState((prev) => {
+      const existing = prev[tabId] ?? EMPTY_STATE;
+      if (existing.showHidden === showHidden) return prev;
+      return { ...prev, [tabId]: { ...existing, showHidden } };
     });
   }, []);
 
@@ -101,6 +115,7 @@ export function useFileTabs() {
     toggleExpanded,
     expandDirs,
     syncRoot,
+    setShowHidden,
     removeSession,
   };
 }

@@ -48,6 +48,10 @@ export interface FileTabRef {
   sessionId: string;
   path: string;
   preview: boolean;
+  /** Changes when a preview tab is replaced by another file (the tab — and
+   * its side panel — stay, the editor under it starts over) and never on a
+   * rename (the editor keeps its draft). Absent on tabs from before it. */
+  view?: string;
 }
 
 /** One column of the split — up to `MAX_GROUPS` side by side (see the
