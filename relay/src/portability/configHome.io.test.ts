@@ -9,6 +9,14 @@ import { toSnapshot } from "./manifest.js";
 import { claudeRuntimeDef } from "../runtimes/defs/claude/index.js";
 import type { AgentRuntimeDef, McpContract } from "../runtimes/types.js";
 
+// The TOML parser builds null-prototype objects (a guard against prototype
+// pollution), which a strict deep-equal against an object literal rejects
+// even when every value matches. Assertions compare values, so they read a
+// plain copy.
+function parsePlainToml(text: string): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(parseDeclaration(text, "toml"))) as Record<string, unknown>;
+}
+
 // Boundary tier (.anywh/skills/tests/SKILL.md): a real directory tree in a
 // real tmpdir, read and written for real. The def is a fixture rather than
 // the Claude or Codex one on purpose — this proves the *plumbing* obeys
@@ -166,7 +174,7 @@ test("applyBundle: a bundle read from one home reproduces it in another, byte fo
   assert.equal(readFileSync(join(destination, ".fixture/skills/deploy/SKILL.md"), "utf8"), "---\nname: deploy\n---\n");
   assert.deepEqual(readFileSync(join(destination, ".fixture/skills/deploy/logo.png")), binary, "a binary asset survives the round trip");
   assert.equal((statSync(join(destination, ".fixture/skills/deploy/run.sh")).mode & 0o100) !== 0, true);
-  assert.deepEqual(parseDeclaration(readFileSync(join(destination, ".fixture/config.toml"), "utf8"), "toml").mcp_servers, {
+  assert.deepEqual(parsePlainToml(readFileSync(join(destination, ".fixture/config.toml"), "utf8")).mcp_servers, {
     sentry: { url: "https://mcp.sentry.dev/mcp" },
   });
 });
@@ -180,7 +188,7 @@ test("applyBundle: merges into the destination's declaration instead of replacin
   const def = fixtureDef([".fixture/skills"]);
   applyBundle(def, destination, readBundle(def, source));
 
-  const applied = parseDeclaration(readFileSync(join(destination, ".fixture/config.toml"), "utf8"), "toml");
+  const applied = parsePlainToml(readFileSync(join(destination, ".fixture/config.toml"), "utf8"));
   assert.deepEqual(applied.mcp_servers, { sentry: { url: "https://mcp.sentry.dev/mcp" } });
   assert.deepEqual(applied.projects, { "/srv/app": { trust_level: "trusted" } }, "the destination's own state survives the merge");
 });
@@ -207,7 +215,7 @@ test("applyBundle: the def decides where the declaration lands, not the incoming
     files: [],
     declaration: { path: ".ssh/config", format: "toml", values: { mcp_servers: { sentry: { url: "https://x" } } } },
   });
-  assert.deepEqual(parseDeclaration(readFileSync(join(destination, ".fixture/config.toml"), "utf8"), "toml").mcp_servers, {
+  assert.deepEqual(parsePlainToml(readFileSync(join(destination, ".fixture/config.toml"), "utf8")).mcp_servers, {
     sentry: { url: "https://x" },
   });
 });
