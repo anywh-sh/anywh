@@ -1046,12 +1046,18 @@ body {
  * main container is the one framed thing and the panel beside it is not boxed
  * in. `--dock-side-w` is the dock's width; with a room's own side panel beside
  * it, the two are cut together. The status bar's rule is not cut: it runs the
- * window's width under both. */
+ * window's width under both.
+ *
+ * The frame is cut by geometry — its right edge moved in by the side's width,
+ * with no right rule — not by a mask: the width changes on every frame of a
+ * resize drag, and a mask on a layer the size of the plane is re-rasterized
+ * each time (measured: a third of every frame). The `0.5rem` is the frame's
+ * own `right-2`. */
 :has([data-testid^="tab-panel-"]:not(.invisible) [data-dock-edge]) > [data-plane-frame] {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--dock-side-w, 0px)), transparent 0);
-  mask-image: linear-gradient(to right, #000 calc(100% - var(--dock-side-w, 0px)), transparent 0);
+  right: calc(0.5rem + var(--dock-side-w, 0px));
+  border-right-width: 0;
 }
 :has([data-testid^="tab-panel-"]:not(.invisible) .sala-side):has([data-testid^="tab-panel-"]:not(.invisible) [data-dock-edge]) > [data-plane-frame] {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--sala-side-w, 385px) - var(--dock-side-w, 0px)), transparent 0);
-  mask-image: linear-gradient(to right, #000 calc(100% - var(--sala-side-w, 385px) - var(--dock-side-w, 0px)), transparent 0);
+  right: calc(0.5rem + var(--sala-side-w, 385px) + var(--dock-side-w, 0px));
+  border-right-width: 0;
 }
