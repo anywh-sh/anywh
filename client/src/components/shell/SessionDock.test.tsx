@@ -23,6 +23,24 @@ function renderDock(dock: Partial<DockState> = {}) {
 }
 
 describe("SessionDock edge", () => {
+  // A drag is drawn on the DOM and committed once: no state update (no
+  // render of the app) per pointer move — that is what made the right panel
+  // trail the pointer on a real session.
+  it("drags without touching state until the pointer is released, then commits the clamped width", async () => {
+    const { separator, onWidthChange, onDragEnd } = renderDock();
+    fireEvent.pointerDown(separator, { clientX: 500 });
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 440 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 420 }));
+    await vi.waitFor(() => expect(separator).toHaveAttribute("aria-valuenow", "560"));
+    expect(onWidthChange).not.toHaveBeenCalled();
+    // Past the maximum, clamped.
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: -1000 }));
+    window.dispatchEvent(new PointerEvent("pointerup", {}));
+    expect(onWidthChange).toHaveBeenCalledTimes(1);
+    expect(onWidthChange).toHaveBeenLastCalledWith(900);
+    expect(onDragEnd).toHaveBeenCalledTimes(1);
+  });
+
   it("is a focusable separator that reports the width and its limits", () => {
     const { separator } = renderDock();
     expect(separator).toHaveAttribute("aria-valuenow", "480");
