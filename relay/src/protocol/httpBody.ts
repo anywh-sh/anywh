@@ -8,13 +8,13 @@ export const MAX_JSON_BODY_BYTES = 64 * 1024;
 /** No body-parsing lib in the project (only the binary upload had a chunk
  * accumulator, `uploads.ts`) — the rename body is small enough (an id + a
  * title) that it doesn't justify pulling in a dependency just for this. */
-export function readJsonBody(req: import("node:http").IncomingMessage): Promise<unknown> {
+export function readJsonBody(req: import("node:http").IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_JSON_BODY_BYTES) {
+      if (size > maxBytes) {
         // Destroying is what stops the upload; without it the sender keeps
         // streaming into a request nobody is reading anymore.
         req.destroy();

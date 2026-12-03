@@ -992,9 +992,8 @@ export interface Dictionary {
       title: string;
       loading: string;
       noFolder: string;
-      noFileOpen: string;
-      showHidden: string;
-      hideHidden: string;
+      moreActions: string;
+      showDotfiles: string;
       /** The drag-and-drop overlay. `toFolder` names the folder row under
        * the cursor; `toRoot` covers a drop anywhere else in the panel, which
        * lands in the session's own folder. */
@@ -1011,6 +1010,22 @@ export interface Dictionary {
         truncated: string;
         viewFormatted: string;
         viewSource: string;
+        truncatedReadOnly: string;
+        save: string;
+        saveFailed: string;
+        changedOnDisk: string;
+        reload: string;
+        overwrite: string;
+        deleted: string;
+        readOnlyOldRelay: string;
+        discardTitle: string;
+        discardBody: string;
+        notUtf8: string;
+        notEditable: string;
+        tooLarge: string;
+        unsaved: string;
+        quitBody: string;
+        discard: string;
       };
       tree: {
         openInNewTab: string;

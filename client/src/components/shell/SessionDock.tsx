@@ -71,7 +71,6 @@ export function SessionDock({ dock, onWidthChange, onDragEnd, panes, background 
   if (open) lastOpen.current = { dock, panes };
   const drawn = open ? { dock, panes } : lastOpen.current;
 
-  const { startDrag, isDragging: isWidthDragging } = usePanelDrag(dock.width, onWidthChange, onDragEnd);
 
   // A tab in the background keeps its dock mounted (a room's), but its rail is
   // not the group's: the one on screen is.
@@ -79,6 +78,18 @@ export function SessionDock({ dock, onWidthChange, onDragEnd, panes, background 
   const slotRef = useCallback((node: HTMLDivElement) => (slotGroup ? setPanelTogglesSlot(slotGroup, node) : undefined), [slotGroup]);
 
   const bounds = dockWidthBounds(drawn.dock.panes);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const separatorRef = useRef<HTMLDivElement>(null);
+  // During a drag the width is drawn here, straight on the DOM, and reaches
+  // state on release (see `usePanelDrag`). The same three things the render
+  // below sets from `dock.width`, so the last frame and the commit agree.
+  const previewWidth = useCallback((width: number) => {
+    const side = `${String(width + DOCK_RAIL_WIDTH)}px`;
+    if (rootRef.current) rootRef.current.style.width = side;
+    if (contentRef.current) contentRef.current.style.minWidth = side;
+    separatorRef.current?.setAttribute("aria-valuenow", String(Math.round(width)));
+  }, []);
+  const { startDrag, isDragging: isWidthDragging } = usePanelDrag(dock.width, bounds, previewWidth, onWidthChange, onDragEnd);
   const commitWidth = (width: number): void => {
     onWidthChange(width);
     onDragEnd();
@@ -129,6 +140,7 @@ export function SessionDock({ dock, onWidthChange, onDragEnd, panes, background 
        * (a beat behind it, so the text arrives once there is room for it) and
        * out as it closes. */}
       <div
+        ref={contentRef}
         className={cn(
           "relative h-full transition-opacity duration-(--motion-medium) ease-(--motion-ease) motion-reduce:transition-none",
           open ? "opacity-100 delay-(--motion-fast)" : "pointer-events-none opacity-0",
@@ -142,6 +154,7 @@ export function SessionDock({ dock, onWidthChange, onDragEnd, panes, background 
       >
         {present && !drawn.dock.maximized && (
           <div
+            ref={separatorRef}
             role="separator"
             aria-orientation="vertical"
             aria-label={dict.panels.resize}

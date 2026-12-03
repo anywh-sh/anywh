@@ -4,7 +4,8 @@ import { useBotByRoom } from "@/lib/bots/botsStore";
 import { mascotStateOf } from "@/lib/bots/mascot";
 import { isBotTemplatesTab } from "@/lib/bots/botTabs";
 import { TitleSkeleton } from "@/components/ui/title-skeleton";
-import { LayoutGrid, Plus, X } from "lucide-react";
+import { FileText, LayoutGrid, Plus, X } from "lucide-react";
+import { useFileTabDirty } from "@/lib/files/fileTabDirty";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -53,6 +54,8 @@ interface TabGroupStripProps {
   onRenameSession: (tabId: string, title: string) => void;
   onDelete: (tabId: string) => void;
   onSplitToNewGroup: (tabId: string) => void;
+  /** A double click on a file's preview tab keeps it. */
+  onPinTab?: (tabId: string) => void;
   /** The `+` right after the tab list (the files/terminal toggle pair comes
    * after it — see the toggle slot below) — opens a new conversation in
    * THIS group, which is why it isn't just the sidebar's own handler:
@@ -81,7 +84,15 @@ interface SortableTabProps {
   onRename: (tab: Tab) => void;
   onDelete: (tabId: string) => void;
   onSplitToNewGroup: (tabId: string) => void;
+  onPin?: (tabId: string) => void;
   buttonRef: (id: string, el: HTMLButtonElement | null) => void;
+}
+
+/** A file tab's status: a dot while it holds unsaved edits. Its own
+ * component so the dirty store's flips re-render only this. */
+function FileTabStatus({ tabId, label }: { tabId: string; label: string }) {
+  const dirty = useFileTabDirty(tabId);
+  return dirty ? <span className="size-1.5 shrink-0 rounded-full bg-foreground" role="img" aria-label={label} /> : <FileText className="size-3.5 shrink-0" aria-hidden="true" />;
 }
 
 // Was Radix's `TabsTrigger` (`components/ui/tabs.tsx`) before a group could
@@ -109,7 +120,7 @@ const TAB_TRIGGER_CLASS =
  * `TabGroupStrip`'s `handleTabListKeyDown`), would collide with "move
  * dragged item".
  */
-function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onDelete, onSplitToNewGroup, buttonRef }: SortableTabProps) {
+function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onDelete, onSplitToNewGroup, onPin, buttonRef }: SortableTabProps) {
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: tab.id });
   const menu = useContextMenu();
   const dict = useDict();
@@ -133,7 +144,7 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
         <div
           ref={setNodeRef}
           {...listeners}
-          onContextMenu={menu.onContextMenu}
+          onContextMenu={tab.file && !canSplit ? undefined : menu.onContextMenu}
           // Chrome-style middle-click-to-close, anywhere on the tab (not just
           // the X). `onMouseDown` (not `onClick`, which never fires for the
           // middle button) prevents the browser's autoscroll-mode cursor —
@@ -186,6 +197,7 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
             selected={isActive}
             data-tab-id={tab.id}
             onClick={() => onSelect(tab.id)}
+            onDoubleClick={tab.file?.preview ? () => onPin?.(tab.id) : undefined}
             // The close button's room is always reserved, so a tab keeps its width
             // when it is hovered or becomes the active one.
             className={cn(TAB_TRIGGER_CLASS, "pr-[34px]")}
@@ -196,6 +208,7 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
                 is opened). */}
             <span className="flex size-3.5 shrink-0 items-center justify-center">
               {isBotTemplatesTab(tab.id) && <LayoutGrid className="size-3.5 shrink-0" aria-hidden="true" />}
+              {tab.file && <FileTabStatus tabId={tab.id} label={dict.panels.files.viewer.unsaved} />}
               {tab.isNew && tab.title === null && !isBotTemplatesTab(tab.id) && !tab.isRunning && !tab.hasUnreadCompletion && (
                 // A conversation that has not started: the tab wears the same plus as
                 // the new-session row it came from.
@@ -214,7 +227,9 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
             </span>
             {tab.room && <RoomGlyph size={14} className="shrink-0" aria-label={dict.sala.roomGlyph} role="img" />}
             {tab.bot && <BotTabFace roomId={tab.id} />}
-            <span className="min-w-0 flex-1 truncate">{tab.titlePending === true ? <TitleSkeleton className="w-24" /> : title}</span>
+            {/* A file's preview tab is italic, as in the editors it borrows the
+                convention from: the next click in the tree replaces it. */}
+            <span className={cn("min-w-0 flex-1 truncate", tab.file?.preview && "pr-0.5 italic")}>{tab.titlePending === true ? <TitleSkeleton className="w-24" /> : title}</span>
           </TabTrigger>
           <Button
             variant="quiet"
@@ -236,11 +251,13 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
           >
             <X className="size-3" />
           </Button>
+          {/* A file tab is no session: nothing to rename or delete on the
+              relay, only where it sits. */}
           <SessionDeleteMenu
             menu={menu}
             title={title}
-            onRename={() => onRename(tab)}
-            onDelete={() => onDelete(tab.id)}
+            onRename={tab.file ? undefined : () => onRename(tab)}
+            onDelete={tab.file ? undefined : () => onDelete(tab.id)}
             onMoveToNewGroup={canSplit ? () => onSplitToNewGroup(tab.id) : undefined}
           />
         </div>
@@ -249,7 +266,7 @@ function SortableTab({ tab, isActive, canSplit, onSelect, onClose, onRename, onD
           (which wraps to balance line lengths) — with the word cap above,
           there's no need to wrap at all, and wrapping read as a bug here. */}
       <TooltipContent side="bottom" className="whitespace-nowrap">
-        {truncateWords(title, MAX_TOOLTIP_TITLE_WORDS)}
+        {tab.file ? tab.file.path : truncateWords(title, MAX_TOOLTIP_TITLE_WORDS)}
       </TooltipContent>
     </Tooltip>
   );
@@ -278,6 +295,7 @@ export function TabGroupStrip({
   onRenameSession,
   onDelete,
   onSplitToNewGroup,
+  onPinTab,
   onNewTab,
   rightPanel,
   trailingInsetClass,
@@ -368,6 +386,7 @@ export function TabGroupStrip({
                 onRename={(renamedTab) => setRenaming({ id: renamedTab.id, title: renamedTab.title ?? "" })}
                 onDelete={onDelete}
                 onSplitToNewGroup={onSplitToNewGroup}
+                onPin={onPinTab}
                 buttonRef={(id, el) => {
                   if (el) buttonRefs.current.set(id, el);
                   else buttonRefs.current.delete(id);

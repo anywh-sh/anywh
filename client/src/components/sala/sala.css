@@ -1781,9 +1781,11 @@
 /* The plane's frame (a 1px rule along its top and sides, drawn by the shell
  * over the whole plane) stops where the side panel begins: the panel is the
  * base colour all the way to the window's edge, as the sidebar is. */
+/* Cut by geometry, not a mask — see the dock's rule at the end of
+ * `index.css`: a mask is re-rasterized on every frame of a resize. */
 :has([data-testid^="tab-panel-"]:not(.invisible) .sala-side) > [data-plane-frame] {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--sala-side-w, 385px)), transparent 0);
-  mask-image: linear-gradient(to right, #000 calc(100% - var(--sala-side-w, 385px)), transparent 0);
+  right: calc(0.5rem + var(--sala-side-w, 385px));
+  border-right-width: 0;
 }
 
 /* Light pages. Moving a color toward white is how this file says "brighter"

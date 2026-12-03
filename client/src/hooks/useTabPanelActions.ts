@@ -128,6 +128,7 @@ export function useTabPanelActions({
       },
       onDeleted: (tab) => {
         tabsState.closeTab(tab.id);
+        for (const fileTab of tabsState.closeFileTabsOf(tab.id)) sessionDock.removeSession(fileTab);
         sessionDock.removeSession(tab.id);
         terminalTabs.removeSession(tab.id);
         fileTabs.removeSession(tab.id);
@@ -153,6 +154,13 @@ export function useTabPanelActions({
       onToggleMaximized: (tabId, kind) => sessionDock.toggleMaximized(tabId, kind),
       onOpenPath: (profile, tabId, path) => onOpenFilePathRef.current(profile, tabId, path),
       onOpenTerminalAt: (tabId, path) => onOpenTerminalAtRef.current(tabId, path),
+      onOpenFile: (profile, originTabId, sessionId, path, pinned) =>
+        tabsState.openFileTab({ originTabId, profileId: profile.id, sessionId, path, pinned }),
+      onPinFileTab: (tabId) => tabsState.pinFileTab(tabId),
+      onFilePathDeleted: (sessionId, path) => {
+        for (const fileTab of tabsState.closeFileTabsOf(sessionId, path)) sessionDock.removeSession(fileTab);
+      },
+      onFilePathRenamed: (sessionId, oldPath, newPath) => tabsState.renameFileTab(sessionId, oldPath, newPath),
       onDockWidthChange: (tabId, width) => sessionDock.setWidth(tabId, width),
       onDockDragEnd: () => sessionDock.commitDock(),
       onRoomCreated: (tab, profile, roomId, title) => {
@@ -180,6 +188,10 @@ export function useTabPanelActions({
       tabsState.setUnread,
       tabsState.setTabTitle,
       tabsState.closeTab,
+      tabsState.closeFileTabsOf,
+      tabsState.openFileTab,
+      tabsState.pinFileTab,
+      tabsState.renameFileTab,
       sessionDock.removeSession,
       sessionDock.togglePane,
       sessionDock.closePane,

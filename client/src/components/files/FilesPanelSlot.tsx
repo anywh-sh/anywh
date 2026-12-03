@@ -2,8 +2,8 @@ import { lazy, Suspense } from "react";
 import type { useFileTabs } from "@/hooks/tabs/useFileTabs";
 import type { Profile } from "@/lib/profiles/profiles";
 
-// react-markdown/rehype-highlight/the code viewer's virtualizer only enter
-// the bundle if/when the user actually opens the files pane — same reason
+// The tree (and its context menu, upload and watch code) only enters the
+// bundle if/when the user actually opens the files pane — same reason
 // `TerminalPanelSlot` lazily imports `TerminalPanel`.
 const FilesPanel = lazy(() => import("@/components/files/FilesPanel").then((mod) => ({ default: mod.FilesPanel })));
 
@@ -12,7 +12,10 @@ interface FilesPanelSlotProps {
   chatSessionId: string;
   maximized: boolean;
   fileTabs: ReturnType<typeof useFileTabs>;
-  onToggleMaximized: () => void;
+  activePath: string | null;
+  onOpenFile: (path: string, pinned: boolean) => void;
+  onPathDeleted: (path: string) => void;
+  onPathRenamed: (oldPath: string, newPath: string) => void;
   onClose: () => void;
   onOpenTerminal: (path: string) => void;
 }
@@ -22,18 +25,10 @@ interface FilesPanelSlotProps {
  * decides sizing/animation/whether this even mounts (see comment there) —
  * this component only fills whatever space it's given.
  */
-export function FilesPanelSlot({ profile, chatSessionId, maximized, fileTabs, onToggleMaximized, onClose, onOpenTerminal }: FilesPanelSlotProps) {
+export function FilesPanelSlot(props: FilesPanelSlotProps) {
   return (
     <Suspense fallback={<div className="h-full bg-bg-sidebar" />}>
-      <FilesPanel
-        profile={profile}
-        chatSessionId={chatSessionId}
-        maximized={maximized}
-        fileTabs={fileTabs}
-        onToggleMaximized={onToggleMaximized}
-        onClose={onClose}
-        onOpenTerminal={onOpenTerminal}
-      />
+      <FilesPanel {...props} />
     </Suspense>
   );
 }

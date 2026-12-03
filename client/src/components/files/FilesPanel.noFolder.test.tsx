@@ -18,16 +18,19 @@ const profile = { id: "default", label: "Default", host: "127.0.0.1", relayPort:
 
 function makeFileTabs() {
   return {
-    getTabs: () => ({ open: [], activePath: null, expanded: [], treeWidth: 240, root: null }),
+    getTabs: () => ({ expanded: [], root: null, showHidden: false }),
     syncRoot: vi.fn(),
-    setTreeWidth: vi.fn(),
   } as unknown as ReturnType<typeof useFileTabs> & { syncRoot: ReturnType<typeof vi.fn> };
 }
 
 function renderPanel(fileTabs: ReturnType<typeof makeFileTabs>) {
   return render(
     <TooltipProvider>
-      <FilesPanel profile={profile} chatSessionId="s1" maximized={false} fileTabs={fileTabs} onToggleMaximized={vi.fn()} onClose={vi.fn()} onOpenTerminal={vi.fn()} />
+      <FilesPanel profile={profile} chatSessionId="s1" maximized={false} fileTabs={fileTabs}
+        activePath={null}
+        onOpenFile={vi.fn()}
+        onPathDeleted={vi.fn()}
+        onPathRenamed={vi.fn()} onClose={vi.fn()} onOpenTerminal={vi.fn()} />
     </TooltipProvider>,
   );
 }

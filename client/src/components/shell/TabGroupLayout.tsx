@@ -81,6 +81,8 @@ interface TabGroupLayoutProps {
   onSplitTabToNewGroup: (tabId: string, afterGroupId: string | null) => void;
   onCommitSizes: (sizes: number[]) => void;
   onRenameSession: (tabId: string, title: string) => void;
+  /** A double click on a file's preview tab keeps it. */
+  onPinTab?: (tabId: string) => void;
   onDelete: (tabId: string) => void;
   /** `groupId` is `null` in flat/compact mode — there is no side panel
    * there, and so no rail to own a toggle slot (see `panelTogglesSlot.ts`). */
@@ -246,6 +248,7 @@ export function TabGroupLayout({
   onSplitTabToNewGroup,
   onCommitSizes,
   onRenameSession,
+  onPinTab,
   onDelete,
   renderPanel,
   stripTrailing,
@@ -327,6 +330,7 @@ export function TabGroupLayout({
               onSelect={onSelect}
               onClose={onClose}
               onRenameSession={onRenameSession}
+              onPinTab={onPinTab}
               onDelete={onDelete}
               onSplitToNewGroup={() => {}}
               onNewTab={() => onNewTab(lastGroupId)}
@@ -390,6 +394,7 @@ export function TabGroupLayout({
                 onSelect={onSelect}
                 onClose={onClose}
                 onRenameSession={onRenameSession}
+                onPinTab={onPinTab}
                 onDelete={onDelete}
                 onSplitToNewGroup={(tabId) => onSplitTabToNewGroup(tabId, group.id)}
                 onNewTab={() => onNewTab(group.id)}

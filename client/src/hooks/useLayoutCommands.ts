@@ -6,6 +6,7 @@ import type { useTabs } from "@/hooks/tabs/useTabs";
 import type { useTerminalTabs } from "@/hooks/tabs/useTerminalTabs";
 import { resolveChatPath } from "@/lib/relay/filesClient";
 import { isIOS } from "@/lib/platform/platform";
+import { isFileTabId } from "@/hooks/tabs/fileTabsState";
 import type { Profile } from "@/lib/profiles/profiles";
 
 interface UseLayoutCommandsArgs {
@@ -17,6 +18,9 @@ interface UseLayoutCommandsArgs {
   fileTabs: ReturnType<typeof useFileTabs>;
   resizable: ReturnType<typeof useResizableSidebar>;
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
+  /** Closes a tab through the unsaved-edits guard (a file tab with edits
+   * asks first). */
+  requestCloseTab: (tabId: string) => void;
 }
 
 /** The nine commands that move panels, panes and tab focus around rather
@@ -32,6 +36,7 @@ export function useLayoutCommands({
   fileTabs,
   resizable,
   setDrawerOpen,
+  requestCloseTab,
 }: UseLayoutCommandsArgs): {
   handleCloseActiveTab: () => void;
   handleToggleSidebarShortcut: () => void;
@@ -47,7 +52,7 @@ export function useLayoutCommands({
 } {
   function handleCloseActiveTab(): void {
     if (!activeTabId) return;
-    tabsState.closeTab(activeTabId);
+    requestCloseTab(activeTabId);
   }
 
   function handleToggleSidebarShortcut(): void {
@@ -69,7 +74,9 @@ export function useLayoutCommands({
   // is clearly desktop, iOS is left out for now, same gate that voice/titlebar
   // already use).
   function handleToggleTerminalPanel(): void {
-    if (isCompact || isIOS() || !activeTabId) return;
+    // A file tab has no terminal of its own: its side panel is its session's
+    // tree, and a terminal there would be keyed by an id no session has.
+    if (isCompact || isIOS() || !activeTabId || isFileTabId(activeTabId)) return;
     sessionDock.togglePane(activeTabId, "terminal");
   }
 
@@ -88,6 +95,9 @@ export function useLayoutCommands({
     if (isCompact || isIOS()) return;
     sessionDock.openPane(tabId, "terminal");
     terminalTabs.addTerminal(tabId, path);
+    // From a file tab's tree, `tabId` is its session: show that tab, where
+    // the terminal just opened.
+    tabsState.setActiveTab(tabId);
   }
 
   /** A path mentioned in assistant chat text (`Message.tsx`'s `AssistantText`)
@@ -99,11 +109,16 @@ export function useLayoutCommands({
    * somewhere browsable instead of just failing silently. */
   function handleOpenFilePath(profile: Profile, tabId: string, rawPath: string): void {
     if (isCompact || isIOS()) return;
-    sessionDock.openPane(tabId, "files");
     resolveChatPath(profile, tabId, rawPath)
       .then(({ target, isDirectory, existingDirs }) => {
         if (existingDirs.length > 0) fileTabs.expandDirs(tabId, existingDirs);
-        if (target && !isDirectory) fileTabs.openPreview(tabId, target);
+        if (target && !isDirectory) {
+          // A path the agent named is one the person asked to look at: a
+          // kept tab, not a preview the next click in the tree replaces.
+          tabsState.openFileTab({ originTabId: tabId, profileId: profile.id, sessionId: tabId, path: target, pinned: true });
+        } else {
+          sessionDock.openPane(tabId, "files");
+        }
       })
       .catch(() => {});
   }

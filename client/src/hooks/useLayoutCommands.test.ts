@@ -33,9 +33,10 @@ function makeArgs(overrides: Record<string, unknown> = {}) {
     tabsState: makeTabsState(),
     sessionDock: makeDock(),
     terminalTabs: { addTerminal: vi.fn() } as unknown as ReturnType<typeof useTerminalTabs>,
-    fileTabs: { expandDirs: vi.fn(), openPreview: vi.fn() } as unknown as ReturnType<typeof useFileTabs>,
+    fileTabs: { expandDirs: vi.fn() } as unknown as ReturnType<typeof useFileTabs>,
     resizable: { toggleCollapsed: vi.fn() } as unknown as ReturnType<typeof useResizableSidebar>,
     setDrawerOpen: vi.fn(),
+    requestCloseTab: vi.fn(),
     ...overrides,
   };
 }
@@ -137,11 +138,11 @@ describe("useLayoutCommands — desktop-only gates", () => {
 });
 
 describe("useLayoutCommands — handleCloseActiveTab", () => {
-  it("closes the active tab", () => {
-    const tabsState = makeTabsState();
-    const { result } = renderHook(() => useLayoutCommands(makeArgs({ tabsState }) as never));
+  it("closes the active tab through the unsaved-edits guard", () => {
+    const requestCloseTab = vi.fn();
+    const { result } = renderHook(() => useLayoutCommands(makeArgs({ requestCloseTab }) as never));
     result.current.handleCloseActiveTab();
-    expect(tabsState.closeTab).toHaveBeenCalledWith("t2");
+    expect(requestCloseTab).toHaveBeenCalledWith("t2");
   });
 
   it("does nothing with no active tab", () => {
@@ -149,5 +150,23 @@ describe("useLayoutCommands — handleCloseActiveTab", () => {
     const { result } = renderHook(() => useLayoutCommands(makeArgs({ tabsState, activeTabId: null }) as never));
     result.current.handleCloseActiveTab();
     expect(tabsState.closeTab).not.toHaveBeenCalled();
+  });
+});
+
+describe("useLayoutCommands — file tabs", () => {
+  it("has no terminal of its own: the terminal toggle is a no-op on a file tab", () => {
+    const sessionDock = makeDock();
+    const { result } = renderHook(() => useLayoutCommands(makeArgs({ sessionDock, activeTabId: "file:s1:/repo/a.ts" }) as never));
+    result.current.handleToggleTerminalPanel();
+    expect(sessionDock.togglePane).not.toHaveBeenCalled();
+  });
+
+  it("\"open in terminal\" from a file tab's tree shows the session tab, where the terminal opens", () => {
+    const tabsState = makeTabsState();
+    const terminalTabs = { addTerminal: vi.fn() };
+    const { result } = renderHook(() => useLayoutCommands(makeArgs({ tabsState, terminalTabs }) as never));
+    result.current.handleOpenTerminalAt("s1", "/repo/src");
+    expect(terminalTabs.addTerminal).toHaveBeenCalledWith("s1", "/repo/src");
+    expect(tabsState.setActiveTab).toHaveBeenCalledWith("s1");
   });
 });

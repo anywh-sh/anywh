@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
@@ -119,6 +119,58 @@ test("POST /files/create is scoped to the session's own cwd", async () => {
     body: JSON.stringify({ session: "session-files-create", name: "criado.txt" }),
   });
   assert.equal(conflict.status, 409);
+
+  socket.close();
+});
+
+test("POST /files/write saves against the hash /files/read handed out, and refuses a stale one", async () => {
+  const socket = await connectSession(server.port, "session-files-write");
+  socket.send(JSON.stringify({ type: "set_cwd", path: workDir }));
+  await new Promise<void>((resolveCwd) => {
+    function onMessage(raw: Buffer): void {
+      const message = JSON.parse(raw.toString()) as { type: string; cwd?: string };
+      if (message.type === "cwd_state" && message.cwd === workDir) {
+        socket.off("message", onMessage);
+        resolveCwd();
+      }
+    }
+    socket.on("message", onMessage);
+  });
+
+  const file = join(workDir, "editable.ts");
+  writeFileSync(file, "export const v = 1;\n");
+  const read = (await (
+    await fetch(httpUrl(`/files/read?session=session-files-write&path=${encodeURIComponent(file)}`))
+  ).json()) as { sha256: string };
+  assert.match(read.sha256, /^[0-9a-f]{64}$/);
+
+  const saved = await fetch(httpUrl("/files/write"), {
+    method: "POST",
+    body: JSON.stringify({ session: "session-files-write", path: file, content: "export const v = 2;\n", baseSha256: read.sha256 }),
+  });
+  assert.equal(saved.status, 200);
+  const savedBody = (await saved.json()) as { sha256: string };
+  assert.equal(readFileSync(file, "utf-8"), "export const v = 2;\n");
+
+  // An agent rewrites the file; a save from the old buffer must not land.
+  writeFileSync(file, "export const v = 3; // agent\n");
+  const stale = await fetch(httpUrl("/files/write"), {
+    method: "POST",
+    body: JSON.stringify({ session: "session-files-write", path: file, content: "mine\n", baseSha256: savedBody.sha256 }),
+  });
+  assert.equal(stale.status, 409);
+  const staleBody = (await stale.json()) as { error: string; sha256: string };
+  assert.equal(staleBody.error, "conflict");
+  assert.equal(readFileSync(file, "utf-8"), "export const v = 3; // agent\n");
+
+  // A body bigger than the generic 64 KiB JSON cap still goes through.
+  const large = "x".repeat(200 * 1024) + "\n";
+  const big = await fetch(httpUrl("/files/write"), {
+    method: "POST",
+    body: JSON.stringify({ session: "session-files-write", path: file, content: large, baseSha256: staleBody.sha256 }),
+  });
+  assert.equal(big.status, 200);
+  assert.equal(readFileSync(file, "utf-8"), large);
 
   socket.close();
 });

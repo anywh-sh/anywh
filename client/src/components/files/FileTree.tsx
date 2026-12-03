@@ -1,10 +1,11 @@
 import { TextButton } from "@/components/ui/text-button";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trackFeature } from "@/lib/telemetry/instrument";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, ChevronRight, Code2, Download, FilePlus, Pencil, SquareTerminal, Trash2 } from "lucide-react";
-import type { ChangeSignal } from "@/components/files/FilesPanel";
+import { ChevronDown, ChevronRight, Code2, Download, FilePlus, Folder, FolderOpen, Pencil, SquareTerminal, Trash2 } from "lucide-react";
+import { fileIcon } from "@/lib/files/fileIcon";
+import type { ChangeSignal } from "@/hooks/files/useFilesWatch";
 import { CreateFileDialog } from "@/components/files/CreateFileDialog";
 import { RenameFileDialog } from "@/components/files/RenameFileDialog";
 import {
@@ -170,7 +171,37 @@ function EditorOpenMenuItems({ editors, locality, path, itemLabel, subTriggerLab
  * against re-running the "load whatever's expanded but missing" effect on
  * every state update).
  */
-export function FileTree({
+
+
+/** Folder listings by profile, session and view, kept for the life of the
+ * app: the tree remounts every time a tab with a files pane is shown, and
+ * starting it from what it last listed is what keeps it from flashing. Each
+ * mount still reads everything again. */
+const listingCache = new Map<string, Record<string, FileEntry[]>>();
+
+function listingCacheKey(profileId: string, sessionId: string, showHidden: boolean): string {
+  return `${profileId}\u0000${sessionId}\u0000${showHidden ? "all" : "visible"}`;
+}
+
+function rememberListing(key: string, dir: string, entries: FileEntry[]): void {
+  listingCache.set(key, { ...listingCache.get(key), [dir]: entries });
+}
+
+/** A folder (open or closed), or the shape of the file's kind — monochrome,
+ * in the row's own colour, so it reads as part of the interface. */
+function EntryIcon({ name, isDir, isExpanded }: { name: string; isDir: boolean; isExpanded: boolean }) {
+  if (isDir) {
+    const Icon = isExpanded ? FolderOpen : Folder;
+    return <Icon className="size-3.5 shrink-0" aria-hidden="true" />;
+  }
+  const Icon = fileIcon(name);
+  return <Icon className="size-3.5 shrink-0" aria-hidden="true" />;
+}
+
+/** `memo`'d: the pane around it re-renders on every frame of a side panel
+ * resize, and a tree is hundreds of rows. Its callers pass stable callbacks
+ * (`FilesPanel`) for this to hold. */
+export const FileTree = memo(function FileTree({
   profile,
   sessionId,
   root,
@@ -188,7 +219,8 @@ export function FileTree({
 }: FileTreeProps) {
   const dict = useDict();
   const copy = dict.panels.files.tree;
-  const [nodesByDir, setNodesByDir] = useState<Record<string, DirState>>({});
+  const cacheKey = listingCacheKey(profile.id, sessionId, showHidden);
+  const [nodesByDir, setNodesByDir] = useState<Record<string, DirState>>(() => ({ ...listingCache.get(cacheKey) }));
   const inFlightRef = useRef<Set<string>>(new Set());
   const panelMenu = useContextMenu();
   const [createOpen, setCreateOpen] = useState(false);
@@ -336,21 +368,29 @@ export function FileTree({
     (dir: string) => {
       if (inFlightRef.current.has(dir)) return;
       inFlightRef.current.add(dir);
-      setNodesByDir((prev) => ({ ...prev, [dir]: "loading" }));
+      // A folder already listed keeps showing what it had while it is read
+      // again — only one never listed shows "loading".
+      setNodesByDir((prev) => (Array.isArray(prev[dir]) ? prev : { ...prev, [dir]: "loading" }));
       listFiles(profile, sessionId, dir === root ? undefined : dir, showHidden)
-        .then((result) => setNodesByDir((prev) => ({ ...prev, [dir]: result.entries })))
+        .then((result) => {
+          rememberListing(cacheKey, dir, result.entries);
+          setNodesByDir((prev) => ({ ...prev, [dir]: result.entries }));
+        })
         .catch(() => setNodesByDir((prev) => ({ ...prev, [dir]: "error" })))
         .finally(() => inFlightRef.current.delete(dir));
     },
-    [profile, sessionId, root, showHidden],
+    [profile, sessionId, root, showHidden, cacheKey],
   );
 
+  // On mount and whenever the view changes: draw what was listed before
+  // straight away (the panel remounts with every tab switch, and an empty
+  // tree that fills back in reads as a flash), then read it all again.
   useEffect(() => {
-    setNodesByDir({});
+    setNodesByDir({ ...listingCache.get(cacheKey) });
     inFlightRef.current.clear();
-    loadDir(root);
+    for (const dir of [root, ...expanded]) loadDir(dir);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, showHidden]);
+  }, [root, cacheKey]);
 
   // The root's own children render unconditionally (see the JSX below), so
   // it's always "visible" for this purpose even though it's never itself an
@@ -361,19 +401,13 @@ export function FileTree({
     }
   }, [root, expanded, nodesByDir, loadDir]);
 
-  // Watch — drop the changed folder's cache entry so the
-  // effect above (which only fetches what's MISSING from the cache) picks it
-  // back up. A no-op for a directory that isn't currently visible: deleting
-  // an absent key changes nothing, and the effect above only reloads
-  // `[root, ...expanded]`.
+  // Watch — a visible folder that changed is listed again.
   useEffect(() => {
     if (!changedDir) return;
-    setNodesByDir((prev) => {
-      if (!(changedDir.path in prev)) return prev;
-      const next = { ...prev };
-      delete next[changedDir.path];
-      return next;
-    });
+    // Read again in place: the old listing stays on screen until the new one
+    // arrives, instead of the folder blinking through "loading".
+    if (changedDir.path === root || expanded.includes(changedDir.path)) loadDir(changedDir.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changedDir]);
 
   return (
@@ -425,7 +459,7 @@ export function FileTree({
       <CreateFileDialog open={createOpen} onOpenChange={setCreateOpen} onSave={(name) => void handleCreateFile(name)} />
     </div>
   );
-}
+});
 
 interface SharedTreeProps {
   depth: number;
@@ -759,11 +793,10 @@ function FileTreeNode({
         }}
         style={{ paddingLeft: `${depth * INDENT_PX + 8}px` }}
         className={cn(
-          // Kind is read from weight, not from an icon: an open folder is the
-          // brightest thing on the row, a closed one a step down, a file a
-          // step below that. The caret alone marks what can be expanded —
-          // which also spares a node per row on a tree that routinely has
-          // hundreds.
+          // An open folder is the brightest thing on the row, a closed one a
+          // step down, a file a step below that; the icon (a folder, or the
+          // kind of file) wears the row's own colour. The caret marks what
+          // can be expanded.
           "flex w-full items-center gap-1.5 py-0.5 pr-2 hover:bg-surface-hover focus-visible:ring-inset",
           isActive
             ? "bg-primary-soft text-primary-ink"
@@ -786,6 +819,7 @@ function FileTreeNode({
         ) : (
           <span className="size-3 shrink-0" />
         )}
+        <EntryIcon name={entry.name} isDir={isDir} isExpanded={isExpanded} />
         <span className="truncate">{entry.name}</span>
         {!isDir && (
           <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>

@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isFilesCreateBody, isFilesDeleteBody, isFilesRenameBody } from "../protocol/guards.js";
+import { isFilesCreateBody, isFilesDeleteBody, isFilesRenameBody, isFilesWriteBody } from "../protocol/guards.js";
 import { readJsonBody } from "../protocol/httpBody.js";
 import { listDirectories } from "../fs/fsBrowse.js";
 import {
@@ -12,7 +12,10 @@ import {
   renameFile,
   resolveChatPath,
   resolveRawFile,
+  writeTextFile,
+  MAX_TEXT_BYTES,
   type FilesError,
+  type WriteError,
 } from "../fs/fsFiles.js";
 import { MAX_UPLOAD_BYTES, readRawBody, sanitizeUploadName, saveUpload, uploadExtension } from "../fs/uploads.js";
 import { chatMediaEtag, etagMatches, parseByteRange, resolveChatMedia } from "../fs/chatMedia.js";
@@ -25,6 +28,18 @@ function statusForFilesError(error: FilesError | "invalid_name" | "already_exist
   if (error === "already_exists") return 409;
   return 400; // invalid_path, outside_root, invalid_name
 }
+
+function statusForWriteError(error: WriteError): number {
+  if (error === "conflict" || error === "not_editable") return 409;
+  if (error === "too_large") return 413;
+  if (error === "is_directory") return 400;
+  return statusForFilesError(error);
+}
+
+/** A save carries up to `MAX_TEXT_BYTES` of text, JSON-escaped — newlines
+ * and quotes grow it, so the body cap leaves room above the content cap
+ * (which `writeTextFile` enforces on the decoded string itself). */
+const MAX_WRITE_BODY_BYTES = MAX_TEXT_BYTES * 3;
 
 /** Streams a file `resolveChatMedia` accepted: whole, as the one byte range
  * a media element asked for (WebKit plays no `<video>` without ranges), or
@@ -150,7 +165,16 @@ export const handleFilesRoutes: RouteHandler = async (req, res, ctx) => {
     }
     const body =
       result.kind === "text"
-        ? { kind: "text", path: result.path, content: result.content, size: result.size, mtimeMs: result.mtimeMs, truncated: result.truncated }
+        ? {
+            kind: "text",
+            path: result.path,
+            content: result.content,
+            size: result.size,
+            mtimeMs: result.mtimeMs,
+            truncated: result.truncated,
+            ...(result.sha256 ? { sha256: result.sha256 } : {}),
+            ...(result.notEditable ? { notEditable: result.notEditable } : {}),
+          }
         : result.kind === "image"
           ? { kind: "image", path: result.path, size: result.size, mtimeMs: result.mtimeMs, mime: result.mime }
           : { kind: "binary", path: result.path, size: result.size, mtimeMs: result.mtimeMs };
@@ -206,6 +230,35 @@ export const handleFilesRoutes: RouteHandler = async (req, res, ctx) => {
       return true;
     }
     sendChatMedia(req, res, media);
+    return true;
+  }
+
+  // The file editor's save. Overwrites an existing text file only if the
+  // disk still matches the hash the editor loaded (`writeTextFile`).
+  if (req.method === "POST" && req.url?.startsWith("/files/write")) {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    await readJsonBody(req, MAX_WRITE_BODY_BYTES)
+      .then((body) => {
+        if (!isFilesWriteBody(body)) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: "invalid_path" }));
+          return;
+        }
+        const root = ctx.sessionStore.getCwdState(body.session?.trim() || ctx.defaultSession).cwd;
+        const result = writeTextFile(root, body.path, body.content, body.baseSha256);
+        if (!result.ok) {
+          res.writeHead(statusForWriteError(result.error));
+          res.end(JSON.stringify(result.sha256 ? { error: result.error, sha256: result.sha256 } : { error: result.error }));
+          return;
+        }
+        res.end(JSON.stringify({ ok: true, path: result.path, sha256: result.sha256, size: result.size, mtimeMs: result.mtimeMs }));
+      })
+      .catch(() => {
+        if (res.headersSent || res.destroyed) return;
+        res.writeHead(400);
+        res.end(JSON.stringify({ error: "invalid body" }));
+      });
     return true;
   }
 

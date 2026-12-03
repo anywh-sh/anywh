@@ -229,6 +229,17 @@ export function isFilesCreateBody(value: unknown): value is { session?: string; 
   return typeof candidate.name === "string" && (candidate.dir === undefined || candidate.dir === null || typeof candidate.dir === "string");
 }
 
+export function isFilesWriteBody(value: unknown): value is { session?: string; path: string; content: string; baseSha256: string } {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as { path?: unknown; content?: unknown; baseSha256?: unknown; session?: unknown };
+  return (
+    typeof candidate.path === "string" &&
+    typeof candidate.content === "string" &&
+    typeof candidate.baseSha256 === "string" &&
+    (candidate.session === undefined || typeof candidate.session === "string")
+  );
+}
+
 export function isFilesDeleteBody(value: unknown): value is { session?: string; path: string } {
   return typeof value === "object" && value !== null && typeof (value as { path?: unknown }).path === "string";
 }

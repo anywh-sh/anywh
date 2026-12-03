@@ -13,6 +13,7 @@ import { TerminalToggleButton } from "@/components/shell/TerminalToggleButton";
 import { RoomAboutToggleButton, RoomAgentToggleButton } from "@/components/shell/RoomPaneToggleButtons";
 import { usePanelTogglesSlot } from "@/hooks/usePanelTogglesSlot";
 import { FilesPanelSlot } from "@/components/files/FilesPanelSlot";
+import { FileTabViewSlot } from "@/components/files/FileTabViewSlot";
 import { TerminalPanelSlot } from "@/components/terminal/TerminalPanelSlot";
 import type { BackgroundJobSummary, FailedBackgroundJobSummary } from "@/lib/relay/relayClient";
 import { DockEmptyState } from "@/components/shell/DockEmptyState";
@@ -63,6 +64,12 @@ export interface TabPanelActions {
   onClosePane: (tabId: string, kind: DockPaneKind) => void;
   onToggleMaximized: (tabId: string, kind: DockPaneKind) => void;
   onOpenPath: (profile: Profile, tabId: string, path: string) => void;
+  /** A file picked in a tree: opens it as a tab right after `originTabId`
+   * (`fileTabsState.ts`). */
+  onOpenFile: (profile: Profile, originTabId: string, sessionId: string, path: string, pinned: boolean) => void;
+  onPinFileTab: (tabId: string) => void;
+  onFilePathDeleted: (sessionId: string, path: string) => void;
+  onFilePathRenamed: (sessionId: string, oldPath: string, newPath: string) => void;
   onOpenTerminalAt: (tabId: string, path: string) => void;
   onDockWidthChange: (tabId: string, width: number) => void;
   onDockDragEnd: () => void;
@@ -181,6 +188,9 @@ interface TabDockProps {
  * shared by a conversation and a room, which differ in what sits beside it and
  * nothing else. */
 function TabDock({ tab, profile, groupId, dock, terminalTabs, fileTabs, actions, roomPanes, background = false }: TabDockProps) {
+  // A file tab's tree is its session's: the relay resolves the folder from
+  // the session id, and every file picked here belongs to that session.
+  const sessionId = tab.file?.sessionId ?? tab.id;
   return (
     <SessionDock
       dock={dock}
@@ -206,12 +216,15 @@ function TabDock({ tab, profile, groupId, dock, terminalTabs, fileTabs, actions,
         files: dock.panes.includes("files") && !background ? (
           <FilesPanelSlot
             profile={profile}
-            chatSessionId={tab.id}
+            chatSessionId={sessionId}
             maximized={dock.maximized === "files"}
             fileTabs={fileTabs}
-            onToggleMaximized={() => actions.onToggleMaximized(tab.id, "files")}
+            activePath={tab.file?.path ?? null}
+            onOpenFile={(path, pinned) => actions.onOpenFile(profile, tab.id, sessionId, path, pinned)}
+            onPathDeleted={(path) => actions.onFilePathDeleted(sessionId, path)}
+            onPathRenamed={(oldPath, newPath) => actions.onFilePathRenamed(sessionId, oldPath, newPath)}
             onClose={() => actions.onClosePane(tab.id, "files")}
-            onOpenTerminal={(path) => actions.onOpenTerminalAt(tab.id, path)}
+            onOpenTerminal={(path) => actions.onOpenTerminalAt(sessionId, path)}
           />
         ) : undefined,
       }}
@@ -238,6 +251,13 @@ function BotPanelToggle({ groupId, dock, actions, tabId }: { groupId: string | n
     />,
     slot,
   );
+}
+
+/** A file tab's one rail button: its session's tree. */
+function FilePanelToggles({ groupId, dock, actions, tabId }: { groupId: string | null; dock: DockState; actions: TabPanelActions; tabId: string }) {
+  const slot = usePanelTogglesSlot(groupId);
+  if (!slot) return null;
+  return createPortal(<FilesToggleButton open={dock.panes.includes("files")} onToggle={() => actions.onTogglePane(tabId, "files")} />, slot);
 }
 
 /** A room's pane buttons, drawn into its group's side panel rail. A
@@ -304,6 +324,37 @@ export const TabPanel = memo(function TabPanel({
   // opens "New bot", and the bot made from it takes this tab's place.
   if (isBotTemplatesTab(tab.id)) {
     return <BotTemplatesView onPick={(templateId) => openNewBot({ profileId: profile.id, templateId, fromTabId: tab.id, source: "templates" })} />;
+  }
+
+  if (tab.file) {
+    const file = tab.file;
+    const view = (
+      <FileTabViewSlot
+        // A preview tab replaced by another file keeps its id (and side
+        // panel) but not its editor: `view` changes then, never on a rename.
+        key={file.view ?? tab.id}
+        profile={profile}
+        tabId={tab.id}
+        sessionId={file.sessionId}
+        path={file.path}
+        root={fileTabs.getTabs(file.sessionId).root}
+        isVisible={isVisible}
+        isPreview={file.preview}
+        onPin={actions.onPinFileTab}
+      />
+    );
+    if (isCompact || isIOS()) return view;
+    // Same stable shape as a conversation's below: the view never changes
+    // position in the tree when the dock comes and goes, or it would remount
+    // and lose the editor (and any unsaved edit).
+    const viewHidden = isVisible && dock.maximized !== null;
+    return (
+      <div className="relative flex h-full min-w-0">
+        {isVisible && <FilePanelToggles groupId={groupId} dock={dock} actions={actions} tabId={tab.id} />}
+        <div className={cn("min-w-0 flex-1", viewHidden && "invisible absolute inset-0")}>{view}</div>
+        {isVisible && <TabDock tab={tab} profile={profile} groupId={groupId} dock={dock} terminalTabs={terminalTabs} fileTabs={fileTabs} actions={actions} />}
+      </div>
+    );
   }
 
   if (tab.room) {

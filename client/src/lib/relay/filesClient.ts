@@ -22,7 +22,19 @@ export interface FilesListResult {
 }
 
 export type FileReadResult =
-  | { kind: "text"; path: string; content: string; size: number; mtimeMs: number; truncated: boolean }
+  | {
+      kind: "text";
+      path: string;
+      content: string;
+      size: number;
+      mtimeMs: number;
+      truncated: boolean;
+      /** What a save must be based on. Absent when the file can't be saved
+       * from the editor: truncated, not UTF-8 (`notEditable`), or a relay
+       * from before saving existed. */
+      sha256?: string;
+      notEditable?: "encoding";
+    }
   | { kind: "image"; path: string; size: number; mtimeMs: number; mime: string }
   | { kind: "binary"; path: string; size: number; mtimeMs: number };
 
@@ -71,6 +83,38 @@ export async function readFile(profile: Profile, sessionId: string, path: string
   const params = new URLSearchParams({ session: sessionId, path });
   const { base, token } = await resolveBase(profile);
   return getJson<FileReadResult>(`${base}/files/read?${params.toString()}`, token);
+}
+
+export type FileWriteResult =
+  | { ok: true; sha256: string; size: number; mtimeMs: number }
+  /** The file changed on disk since `baseSha256` was read; `sha256` is
+   * what is there now — saving again with it overwrites on purpose. */
+  | { ok: false; reason: "conflict"; sha256: string }
+  /** Gone from disk since it was opened. */
+  | { ok: false; reason: "not_found" }
+  /** A relay from before saving existed: the route itself is missing. */
+  | { ok: false; reason: "unsupported" }
+  | { ok: false; reason: "failed"; error: string };
+
+/** Overwrites an existing text file, only if the disk still matches
+ * `baseSha256` (the hash `readFile` returned). The relay refuses a save
+ * from a stale buffer instead of erasing what changed in between. */
+export async function writeFile(profile: Profile, sessionId: string, path: string, content: string, baseSha256: string): Promise<FileWriteResult> {
+  const { base, token } = await resolveBase(profile);
+  const response = await fetch(`${base}/files/write`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(token) },
+    body: JSON.stringify({ session: sessionId, path, content, baseSha256 }),
+  });
+  const body = (await response.json().catch(() => ({}))) as { error?: string; sha256?: string; size?: number; mtimeMs?: number };
+  if (response.ok && typeof body.sha256 === "string") {
+    return { ok: true, sha256: body.sha256, size: body.size ?? 0, mtimeMs: body.mtimeMs ?? 0 };
+  }
+  if (body.error === "conflict" && typeof body.sha256 === "string") return { ok: false, reason: "conflict", sha256: body.sha256 };
+  if (body.error === "not_found") return { ok: false, reason: "not_found" };
+  // An unknown route answers a bare 404 with no JSON body.
+  if (response.status === 404 && body.error === undefined) return { ok: false, reason: "unsupported" };
+  return { ok: false, reason: "failed", error: body.error ?? `HTTP ${String(response.status)}` };
 }
 
 export interface ChatPathResolution {

@@ -1,4 +1,5 @@
-import { closeSync, existsSync, lstatSync, rmSync, openSync, readdirSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, lstatSync, rmSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 
 // Backs the work dir file panel — list/read/raw for a session's
@@ -119,7 +120,7 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 // Above this, a text file is read only up to the cap and flagged
 // `truncated` — the viewer shows a warning strip instead of loading
 // something the webview can't reasonably render anyway.
-const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 // Only the first chunk needs sniffing to tell text from binary.
 const BINARY_SNIFF_BYTES = 8 * 1024;
 
@@ -140,7 +141,19 @@ function looksBinary(buffer: Buffer): boolean {
 }
 
 export type ReadResult =
-  | { ok: true; kind: "text"; path: string; content: string; size: number; mtimeMs: number; truncated: boolean }
+  | {
+      ok: true;
+      kind: "text";
+      path: string;
+      content: string;
+      size: number;
+      mtimeMs: number;
+      truncated: boolean;
+      /** Absent when the file can't be saved from the editor (see below). */
+      sha256?: string;
+      /** Why a file that isn't truncated still can't be saved. */
+      notEditable?: "encoding";
+    }
   | { ok: true; kind: "image"; path: string; size: number; mtimeMs: number; mime: string }
   | { ok: true; kind: "binary"; path: string; size: number; mtimeMs: number }
   | { ok: false; error: FilesError };
@@ -176,10 +189,94 @@ export function readFileForViewer(rawRoot: string, rawPath: string): ReadResult 
     const truncated = stat.size > MAX_TEXT_BYTES;
     const readSize = truncated ? MAX_TEXT_BYTES : stat.size;
     const contentBuffer = Buffer.alloc(readSize);
-    readSync(fd, contentBuffer, 0, readSize, 0);
-    return { ok: true, kind: "text", path: resolved.path, content: contentBuffer.toString("utf-8"), size: stat.size, mtimeMs: stat.mtimeMs, truncated };
+    const bytesRead = readSync(fd, contentBuffer, 0, readSize, 0);
+    const content = contentBuffer.subarray(0, bytesRead);
+    const text = content.toString("utf-8");
+    // `sha256` is what `/files/write` checks a save against, so it is only
+    // handed out for a file that can be saved back byte for byte: not one
+    // cut at the cap (hashing a multi-GB log on every read would stall the
+    // event loop, and it can't be written anyway), and not one that isn't
+    // UTF-8 — decoding replaces its invalid bytes with U+FFFD, and saving
+    // that would rewrite every accented character in the file.
+    const editable = !truncated && Buffer.from(text, "utf-8").equals(content);
+    return {
+      ok: true,
+      kind: "text",
+      path: resolved.path,
+      content: text,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      truncated,
+      ...(editable ? { sha256: sha256Hex(content) } : truncated ? {} : { notEditable: "encoding" as const }),
+    };
   } finally {
     closeSync(fd);
+  }
+}
+
+export function sha256Hex(data: Buffer | string): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+export type WriteError = FilesError | "is_directory" | "not_editable" | "too_large" | "conflict";
+export type WriteResult = { ok: true; path: string; sha256: string; size: number; mtimeMs: number } | { ok: false; error: WriteError; sha256?: string };
+
+/**
+ * Overwrites an existing text file with `content`, but only if what is on
+ * disk still hashes to `baseSha256` — the hash the editor got from
+ * `readFileForViewer` when it loaded the file. Agents rewrite open files all
+ * the time; a save from a stale buffer must never silently erase what an
+ * agent just wrote. On a mismatch the current disk hash comes back with the
+ * `conflict` error, so the client can overwrite deliberately by retrying
+ * with it.
+ *
+ * Writes in place (truncate + write on the same inode) instead of temp file
+ * + rename: the file watch (`fsWatch.ts`) is per path, and a rename swaps
+ * the inode out from under the watcher of the very file being edited. It
+ * also keeps the file's mode and ownership untouched.
+ *
+ * Only ever overwrites — creating a file stays `createFile`'s job.
+ */
+export function writeTextFile(rawRoot: string, rawPath: string, content: string, baseSha256: string): WriteResult {
+  const resolved = resolveWithinRoot(rawRoot, rawPath);
+  if (!resolved.ok) return resolved;
+
+  if (Buffer.byteLength(content, "utf-8") > MAX_TEXT_BYTES) return { ok: false, error: "too_large" };
+
+  let stat;
+  try {
+    stat = statSync(resolved.path);
+  } catch (error) {
+    return { ok: false, error: errorFromErrno(error) };
+  }
+  if (stat.isDirectory()) return { ok: false, error: "is_directory" };
+  if (!stat.isFile()) return { ok: false, error: "not_found" };
+  if (stat.size > MAX_TEXT_BYTES || IMAGE_MIME_BY_EXT[extname(resolved.path).toLowerCase()]) return { ok: false, error: "not_editable" };
+
+  // Between this check and the write below, the file could still change
+  // (or be swapped for a symlink). Accepted: whoever reaches the relay
+  // already has a shell on this machine, and the window is a few syscalls
+  // in one synchronous call.
+  let current: Buffer;
+  try {
+    current = readFileSync(resolved.path);
+  } catch (error) {
+    return { ok: false, error: errorFromErrno(error) };
+  }
+  if (looksBinary(current.subarray(0, BINARY_SNIFF_BYTES))) return { ok: false, error: "not_editable" };
+  // Same rule as the read: only a file that is valid UTF-8 round-trips
+  // through the editor without damage.
+  if (!Buffer.from(current.toString("utf-8"), "utf-8").equals(current)) return { ok: false, error: "not_editable" };
+  const currentSha256 = sha256Hex(current);
+  if (currentSha256 !== baseSha256) return { ok: false, error: "conflict", sha256: currentSha256 };
+
+  const bytes = Buffer.from(content, "utf-8");
+  try {
+    writeFileSync(resolved.path, bytes);
+    const after = statSync(resolved.path);
+    return { ok: true, path: resolved.path, sha256: sha256Hex(bytes), size: after.size, mtimeMs: after.mtimeMs };
+  } catch (error) {
+    return { ok: false, error: errorFromErrno(error) };
   }
 }
 
