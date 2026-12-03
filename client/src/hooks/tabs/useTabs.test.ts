@@ -1,7 +1,7 @@
 import { act } from "react";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_GROUPS, useTabs } from "@/hooks/tabs/useTabs";
+import { MAX_GROUPS, nextActiveAfterClose, useTabs } from "@/hooks/tabs/useTabs";
 import { botTemplatesTabId } from "@/lib/bots/botTabs";
 
 beforeEach(() => {
@@ -561,3 +561,21 @@ describe("useTabs — file tabs", () => {
   });
 });
 
+describe("useTabs — closing the active tab", () => {
+  it("goes back to the tab shown before it, not the last one in the strip", () => {
+    const { result } = renderHook(() => useTabs());
+    act(() => result.current.openTab("p1", "s1"));
+    act(() => result.current.openTab("p1", "s2"));
+    act(() => result.current.openTab("p1", "s3"));
+    act(() => result.current.setActiveTab("s1"));
+    act(() => result.current.setActiveTab("s3"));
+    act(() => result.current.closeTab("s3"));
+    expect(result.current.activeTabId).toBe("s1");
+  });
+
+  it("with no history to go back to, falls back to the last tab in the strip", () => {
+    expect(nextActiveAfterClose(["a", "b"], [])).toBe("b");
+    expect(nextActiveAfterClose(["a", "b"], ["b", "a", "gone"])).toBe("a");
+    expect(nextActiveAfterClose([], ["a"])).toBeNull();
+  });
+});

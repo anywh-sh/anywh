@@ -105,6 +105,14 @@ interface PersistedTabLayout {
 }
 
 export const MAX_GROUPS = 3;
+
+/** The tab a group shows after its active one closes: the one shown before
+ * it (`recent`, most recent last), like a browser — or, with no history,
+ * the last in the strip. */
+export function nextActiveAfterClose(remaining: string[], recent: string[]): string | null {
+  for (let i = recent.length - 1; i >= 0; i--) if (remaining.includes(recent[i])) return recent[i];
+  return remaining[remaining.length - 1] ?? null;
+}
 const MIN_GROUP_SIZE = 0.05;
 
 /** Share a freshly split-off group starts with: an equal one, so a split in
@@ -421,6 +429,19 @@ export function useTabs() {
     setState((prev) => replaceTabWithBot(prev, tabId, roomId, title, profileId));
   }, []);
 
+  // Per group, the tabs in the order they were last shown (most recent
+  // last) — what closing the active tab goes back to. Not persisted: it is
+  // the history of this run.
+  const recentRef = useRef(new Map<string, string[]>());
+  useEffect(() => {
+    for (const group of state.groups) {
+      if (!group.activeTabId) continue;
+      const recent = recentRef.current.get(group.id) ?? [];
+      if (recent[recent.length - 1] === group.activeTabId) continue;
+      recentRef.current.set(group.id, [...recent.filter((id) => id !== group.activeTabId), group.activeTabId].slice(-50));
+    }
+  }, [state.groups]);
+
   const closeTab = useCallback((tabId: string) => {
     setState((prev) => {
       const ownerIndex = prev.groups.findIndex((group) => group.tabIds.includes(tabId));
@@ -430,7 +451,7 @@ export function useTabs() {
       const groups = prev.groups.map((group, index) => {
         if (index !== ownerIndex) return group;
         const tabIds = group.tabIds.filter((id) => id !== tabId);
-        const activeTabId = group.activeTabId === tabId ? (tabIds[tabIds.length - 1] ?? null) : group.activeTabId;
+        const activeTabId = group.activeTabId === tabId ? nextActiveAfterClose(tabIds, recentRef.current.get(group.id) ?? []) : group.activeTabId;
         return { ...group, tabIds, activeTabId };
       });
 
