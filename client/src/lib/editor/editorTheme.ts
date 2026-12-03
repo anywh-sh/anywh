@@ -87,9 +87,18 @@ const highlightStyle = HighlightStyle.define([
   },
   { tag: [t.string, t.special(t.string), t.regexp, t.attributeName, t.attributeValue, t.character, t.escape], color: "var(--syntax-string)" },
   { tag: [t.number, t.integer, t.float, t.typeName, t.className, t.standard(t.variableName), t.namespace, t.unit], color: "var(--syntax-number)" },
-  { tag: [t.function(t.definition(t.variableName)), t.definition(t.className), t.heading, t.labelName], color: "var(--syntax-title)", fontWeight: "600" },
-  { tag: [t.link, t.url], color: "var(--syntax-keyword)", textDecoration: "underline" },
-  { tag: t.strong, fontWeight: "600" },
+  { tag: [t.function(t.definition(t.variableName)), t.definition(t.className), t.labelName], color: "var(--syntax-title)", fontWeight: "600" },
+  // Markdown (and other markup): headings in the keyword tone so the outline
+  // reads at a glance, links and inline code in the string tone, quotes as
+  // comments, rules as keywords. The `#`, `**`, list bullets, backticks and
+  // brackets themselves are `processingInstruction` — dimmed above. (Not
+  // `t.list`: markdown tags a list's whole text with it, not its bullets.)
+  { tag: t.heading, color: "var(--syntax-keyword)", fontWeight: "600" },
+  { tag: [t.link, t.url], color: "var(--syntax-string)", textDecoration: "underline" },
+  { tag: t.monospace, color: "var(--syntax-string)" },
+  { tag: t.quote, color: "var(--syntax-comment)", fontStyle: "italic" },
+  { tag: t.contentSeparator, color: "var(--syntax-keyword)" },
+  { tag: t.strong, fontWeight: "600", color: "var(--syntax-title)" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
   { tag: t.inserted, backgroundColor: "color-mix(in srgb, var(--primary) 15%, transparent)" },

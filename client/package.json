@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/merge": "^6.13.0",

@@ -38,7 +38,7 @@ beforeEach(() => {
   confirmMock.mockReset();
   localStorage.clear();
   seedShellProfile();
-  relay = installFakeRelay("fake reply", { files: { root: ROOT, contents: { [FILE]: ORIGINAL, [`${ROOT}/README.md`]: "# Project\n", [`${ROOT}/.env`]: "KEY=1\n" } } });
+  relay = installFakeRelay("fake reply", { files: { root: ROOT, contents: { [FILE]: ORIGINAL, [`${ROOT}/README.md`]: "# Project\n", [`${ROOT}/NOTES.md`]: "```ts\nconst x = 1;\n```\n", [`${ROOT}/.env`]: "KEY=1\n" } } });
 });
 
 afterEach(() => {
@@ -295,5 +295,27 @@ describe("files pane — the tree's view options", () => {
     await user.click(await within(document.body).findByRole("menuitemcheckbox", { name: en.panels.files.showDotfiles }));
 
     expect(await screen.findByRole("button", { name: ".env" }, SLOW)).toBeInTheDocument();
+  }, TEST_TIMEOUT);
+});
+
+describe("file tabs — markdown", () => {
+  it("opens in the editor with fenced code highlighted in its own language", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: en.shell.sidebar.newConversation }));
+    await screen.findByLabelText(en.chat.composer.placeholder);
+    chatSocket().emitMessage({ type: "cwd_state", cwd: ROOT, locked: false });
+    await vi.waitFor(() => expect(screen.getByLabelText(en.panels.openFiles)).toBeEnabled(), SLOW);
+    await user.click(screen.getByLabelText(en.panels.openFiles));
+    await user.click(await screen.findByRole("button", { name: "NOTES.md" }, SLOW));
+    await vi.waitFor(() => expect(document.querySelector(".cm-content")).not.toBeNull(), SLOW);
+
+    // (The block opens the file: happy-dom has no layout, so the editor only
+    // draws its first lines.) A highlighted token is its own span; plain text would be a bare text
+    // node in the line. The block's language loads on demand.
+    await vi.waitFor(() => {
+      const line = [...document.querySelectorAll(".cm-line")].find((el) => el.textContent === "const x = 1;");
+      expect([...(line?.querySelectorAll("span") ?? [])].some((span) => span.textContent === "const")).toBe(true);
+    }, SLOW);
   }, TEST_TIMEOUT);
 });

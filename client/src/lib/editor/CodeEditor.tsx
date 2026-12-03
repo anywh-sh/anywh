@@ -5,7 +5,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { languages } from "@codemirror/language-data";
-import { LanguageDescription } from "@codemirror/language";
+import { LanguageDescription, type LanguageSupport } from "@codemirror/language";
 import { editorTheme } from "@/lib/editor/editorTheme";
 import { changeFlash, flashEffects, scheduleFlashClear } from "@/lib/editor/changeFlash";
 import { computeExternalUpdate } from "@/lib/editor/externalUpdate";
@@ -128,8 +128,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const description = LanguageDescription.matchFilename(languages, name);
     if (!description) return;
     let cancelled = false;
-    description
-      .load()
+    const load: Promise<LanguageSupport> =
+      description.name === "Markdown"
+        ? // The stock markdown support leaves fenced code blocks plain; with
+          // `codeLanguages` each block is highlighted in its own language,
+          // loaded on demand like any file's. GFM base: tables, strikethrough,
+          // task lists.
+          import("@codemirror/lang-markdown").then(({ markdown, markdownLanguage }) => markdown({ base: markdownLanguage, codeLanguages: languages }))
+        : description.load();
+    load
       .then((support) => {
         if (cancelled) return;
         viewRef.current?.dispatch({ effects: languageCompartment.current.reconfigure(support) });

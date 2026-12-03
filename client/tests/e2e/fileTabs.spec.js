@@ -34,7 +34,24 @@ export async function loadSettings(path: string): Promise<Settings> {
 export const DEFAULTS = { theme: "dark", fontSize: 13 };
 `;
 
-const README = "# Project\n\nA small project to try the **file tabs** on.\n\n- one\n- two\n";
+const README = [
+  "# Project",
+  "",
+  "A small project to try the **file tabs** on, with `inline code` and a [link](https://anywh.sh).",
+  "",
+  "## Usage",
+  "",
+  "- one",
+  "- two",
+  "",
+  "> A quote, read as an aside.",
+  "",
+  "```ts",
+  'import { loadSettings } from "./app";',
+  "const settings = await loadSettings(\"settings.json\");",
+  "```",
+  "",
+].join("\n");
 
 describe("file tabs", () => {
   let stack;
