@@ -10,7 +10,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { ArrowUp, FileText, Plus, Video, X } from "lucide-react";
+import { ArrowUp, FileText, Plus, TriangleAlert, Video, X } from "lucide-react";
 import { Extension, type JSONContent } from "@tiptap/core";
 import { EditorContent, ReactRenderer, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -29,6 +29,7 @@ import { useDraftSync } from "@/hooks/composer/useDraftSync";
 import { useVoiceRecording } from "@/hooks/media/useVoiceRecording";
 import type { PendingAttachment } from "@/hooks/media/useImageUpload";
 import { ComposerLinkHoverCard } from "@/components/chat/ComposerLinkHoverCard";
+import { PastedTextDialog } from "@/components/chat/PastedTextDialog";
 import { VoiceButton } from "@/components/chat/VoiceButton";
 import { PermissionModeButton } from "@/components/chat/PermissionModeButton";
 import { AgentModelEffortButton } from "@/components/chat/AgentModelEffortButton";
@@ -70,6 +71,13 @@ export interface ComposerProps {
    * (`useImageUpload`'s `addPastedText`). Resolving `false` (the upload
    * failed) puts the paste back as text. */
   onAddPastedText: (name: string, text: string) => Promise<boolean>;
+  /** The text of an editable attachment (`PendingAttachment.editable`), by id —
+   * read once, when its editor opens. */
+  pastedTextOf: (id: string) => string | undefined;
+  /** The editor closed with this text (`useImageUpload`'s `replacePastedText`). */
+  onEditPastedText: (id: string, text: string) => void;
+  /** An edit failed to reach the relay: sending now would carry the old text. */
+  pastedEditUnsynced: boolean;
   onRemoveImage: (path: string) => void;
   /** `null` only in the brief window before the first `agent_state` arrives
    * — see `useRelayClient`. Drives `AgentModelEffortButton`'s selection. */
@@ -509,6 +517,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     uploadingImage,
     onAddFiles,
     onAddPastedText,
+    pastedTextOf,
+    onEditPastedText,
+    pastedEditUnsynced,
     onRemoveImage,
     agentId,
     onChangeAgent,
@@ -574,7 +585,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // relay disconnected), silently dropping the message (`RelayClient.sendMessage`
   // no-ops on a closed socket) since only the send *button* checked `canSend`.
   const disabledRef = useRef(disabled);
-  disabledRef.current = disabled || sendBlockedReason !== undefined;
+  disabledRef.current = disabled || sendBlockedReason !== undefined || pastedEditUnsynced;
   const blockedRef = useRef(false);
   blockedRef.current = !disabled && sendBlockedReason !== undefined;
   const onBlockedSendRef = useRef(onBlockedSend);
@@ -590,6 +601,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // the user picks the fix or confirms sending as-is (see the banner below
   // `EditorContent`). Cleared on the next edit (`onUpdate`) since any further
   // typing invalidates the suggestion it was computed from.
+  // The pasted attachment open in its editor (`PastedTextDialog`), by entry id.
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [typoConfirm, setTypoConfirm] = useState<{ text: string; suggestion: string } | null>(null);
   const extensions = useMemo(
     () => [...EXTENSIONS, placeholderExtension, slashCommandExtension],
@@ -766,7 +779,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }
 
   function submit(): void {
-    if (!editor) return;
+    if (!editor || pastedEditUnsynced) return;
     const text = trimComposerText(serializeEditorContent(editor.getJSON()));
     const decision = decideSubmit({
       text,
@@ -798,7 +811,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const typoQuestion = copy.typo.question.split("{command}");
   const isRecording = voice.state === "recording";
   const isTranscribing = voice.state === "transcribing";
-  const canSend = !disabled && sendBlockedReason === undefined && !uploadingImage && (!isEmpty || pendingImages.length > 0);
+  // The agent's missing login wins: it is the one the user has to act on elsewhere.
+  const blockedReason = sendBlockedReason ?? (pastedEditUnsynced ? copy.sendBlockedUnsyncedEdit : undefined);
+  const canSend = !disabled && blockedReason === undefined && !uploadingImage && (!isEmpty || pendingImages.length > 0);
+  // Only a chip's own click sets this; typing in the editor never does.
+  const editingAttachment = editingId === null ? undefined : pendingImages.find((image) => image.id === editingId);
 
   return (
     <form
@@ -849,8 +866,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 key={image.id ?? image.path}
                 className="flex h-7 items-center gap-2 border border-border bg-bg-sidebar px-2 font-mono text-[10.5px] text-muted-foreground"
               >
-                {image.kind === "video" ? <Video className="size-3 text-primary" /> : <FileText className="size-3 text-primary" />}
-                <span className="max-w-40 truncate">{attachmentName(image, copy.unnamedAttachment)}</span>
+                {image.editable && image.id ? (
+                  <TextButton
+                    tone="none"
+                    onClick={() => setEditingId(image.id ?? null)}
+                    aria-label={copy.editPastedText.replace("{name}", attachmentName(image, copy.unnamedAttachment))}
+                    title={image.syncState === "failed" ? copy.pastedTextUnsynced : undefined}
+                    className="flex min-w-0 items-center gap-2 hover:text-foreground"
+                  >
+                    {image.syncState === "syncing" ? (
+                      <Spinner size="sm" tone="accent" />
+                    ) : image.syncState === "failed" ? (
+                      <TriangleAlert className="size-3 text-destructive" />
+                    ) : (
+                      <FileText className="size-3 text-primary" />
+                    )}
+                    <span className="max-w-40 truncate">{attachmentName(image, copy.unnamedAttachment)}</span>
+                  </TextButton>
+                ) : (
+                  <>
+                    {image.kind === "video" ? <Video className="size-3 text-primary" /> : <FileText className="size-3 text-primary" />}
+                    <span className="max-w-40 truncate">{attachmentName(image, copy.unnamedAttachment)}</span>
+                  </>
+                )}
                 <TextButton tone="faint" onClick={() => onRemoveImage(image.path)} aria-label={copy.removeAttachment} className="hover:text-destructive">
                   <X className="size-3" />
                 </TextButton>
@@ -869,6 +907,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </span>
           )}
         </div>
+      )}
+
+      {editingAttachment?.id && (
+        <PastedTextDialog
+          name={attachmentName(editingAttachment, copy.unnamedAttachment)}
+          initialText={pastedTextOf(editingAttachment.id) ?? ""}
+          onClose={(text) => {
+            if (editingAttachment.id) onEditPastedText(editingAttachment.id, text);
+            setEditingId(null);
+            editor?.commands.focus();
+          }}
+        />
       )}
 
       {typoConfirm && (
@@ -960,24 +1010,24 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               </TooltipTrigger>
               <TooltipContent side="top">{copy.sendWaitingForUpload}</TooltipContent>
             </Tooltip>
-          ) : sendBlockedReason !== undefined ? (
+          ) : blockedReason !== undefined ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 {/* The button itself is disabled and takes no clicks; the
                     wrapper does, as the cue to check the login again. */}
-                <span tabIndex={0} className="inline-flex" onClick={() => onBlockedSend?.()}>
+                <span tabIndex={0} className="inline-flex" onClick={() => sendBlockedReason !== undefined && onBlockedSend?.()}>
                   <Button
                     type="submit"
                     size="icon"
                     disabled
-                    aria-label={sendBlockedReason}
+                    aria-label={blockedReason}
                     className="ml-1.5 size-[30px] disabled:border-transparent disabled:bg-surface-hover disabled:text-text-faint disabled:opacity-100"
                   >
                     <ArrowUp className="size-4" />
                   </Button>
                 </span>
               </TooltipTrigger>
-              <TooltipContent side="top">{sendBlockedReason}</TooltipContent>
+              <TooltipContent side="top">{blockedReason}</TooltipContent>
             </Tooltip>
           ) : (
             <Button
