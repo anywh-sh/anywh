@@ -25,6 +25,10 @@ export interface PendingAttachment {
    * `[imagem anexada]` in the message, since Claude only "sees" images via
    * `Read`, not video. */
   frames?: string[];
+  /** Local id of the composer entry this came from — stable across a
+   * re-upload, unlike `path`. Absent on attachments rebuilt from a sent
+   * message (`parseWireMessage`). */
+  id?: string;
 }
 
 /** One file the composer took in, from the moment it was picked until it is
@@ -57,6 +61,51 @@ export function useImageUpload(profile: Profile, onError: (message: string) => v
   const dict = useDict();
   const [entries, setEntries] = useState<AttachmentEntry[]>([]);
 
+  /** Uploads one file whose entry already exists as `uploading`; on success
+   * the entry turns `ready`, on failure it is dropped and the error reported.
+   * Resolves whether it ended up attached. */
+  const uploadOne = useCallback(
+    async (file: File, kind: AttachmentKind, id: string): Promise<boolean> => {
+      let previewUrl: string | undefined;
+      try {
+        if (kind === "video") {
+          // Best-effort: if the browser can't decode the codec, the
+          // preview fails but the upload/frame extraction on the relay
+          // (which uses ffmpeg, with much broader support) proceeds normally.
+          try {
+            previewUrl = await captureVideoFrame(file);
+          } catch {
+            previewUrl = undefined;
+          }
+        } else if (kind === "image") {
+          previewUrl = URL.createObjectURL(file);
+        }
+
+        const result = await uploadAttachment(profile, file);
+        const name = file.name || undefined;
+        const attachment: PendingAttachment =
+          kind === "video"
+            ? { kind, path: result.path, name, previewUrl, frames: result.frames ?? [], id }
+            : { kind, path: result.path, name, previewUrl, id };
+        setEntries((prev) =>
+          prev.map((entry) => (entry.id === id ? { id, status: "ready", name: entry.name, attachment } : entry)),
+        );
+        return true;
+      } catch (error) {
+        if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
+        setEntries((prev) => prev.filter((entry) => entry.id !== id));
+        const template = {
+          image: dict.chat.composer.uploadFailedImage,
+          video: dict.chat.composer.uploadFailedVideo,
+          file: dict.chat.composer.uploadFailedFile,
+        }[kind];
+        onError(template.replace("{reason}", error instanceof Error ? error.message : String(error)));
+        return false;
+      }
+    },
+    [profile, onError, dict],
+  );
+
   const addFiles = useCallback(
     async (files: FileList | File[]) => {
       const attachable: { file: File; kind: AttachmentKind }[] = [];
@@ -80,45 +129,11 @@ export function useImageUpload(profile: Profile, onError: (message: string) => v
       setEntries((prev) => [...prev, ...batch.map(({ file, id }) => ({ id, status: "uploading" as const, name: file.name }))]);
 
       for (const { file, kind, id } of batch) {
-        let previewUrl: string | undefined;
-        try {
-          if (kind === "video") {
-            // Best-effort: if the browser can't decode the codec, the
-            // preview fails but the upload/frame extraction on the relay
-            // (which uses ffmpeg, with much broader support) proceeds normally.
-            try {
-              previewUrl = await captureVideoFrame(file);
-            } catch {
-              previewUrl = undefined;
-            }
-          } else if (kind === "image") {
-            previewUrl = URL.createObjectURL(file);
-          }
-
-          const result = await uploadAttachment(profile, file);
-          const name = file.name || undefined;
-          const attachment: PendingAttachment =
-            kind === "video"
-              ? { kind, path: result.path, name, previewUrl, frames: result.frames ?? [] }
-              : { kind, path: result.path, name, previewUrl };
-          setEntries((prev) =>
-            prev.map((entry) => (entry.id === id ? { id, status: "ready", name: entry.name, attachment } : entry)),
-          );
-        } catch (error) {
-          if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
-          setEntries((prev) => prev.filter((entry) => entry.id !== id));
-          notAttached.push(file);
-          const template = {
-            image: dict.chat.composer.uploadFailedImage,
-            video: dict.chat.composer.uploadFailedVideo,
-            file: dict.chat.composer.uploadFailedFile,
-          }[kind];
-          onError(template.replace("{reason}", error instanceof Error ? error.message : String(error)));
-        }
+        if (!(await uploadOne(file, kind, id))) notAttached.push(file);
       }
       return notAttached;
     },
-    [profile, onError, dict],
+    [onError, dict, uploadOne],
   );
 
   const remove = useCallback((path: string) => {

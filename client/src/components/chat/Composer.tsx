@@ -822,7 +822,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
           {pendingImages.map((image) =>
             image.previewUrl ? (
-              <div key={image.path} className="group relative">
+              <div key={image.id ?? image.path} className="group relative">
                 <img src={image.previewUrl} alt="" className="size-14 object-cover" />
                 {image.kind === "video" && (
                   <div className="pointer-events-none absolute bottom-0 left-0 flex size-4 items-center justify-center bg-media-scrim text-media-scrim-foreground">
@@ -845,7 +845,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               // which names the file instead of standing in for a picture
               // nobody can see.
               <span
-                key={image.path}
+                key={image.id ?? image.path}
                 className="flex h-7 items-center gap-2 border border-border bg-bg-sidebar px-2 font-mono text-[10.5px] text-muted-foreground"
               >
                 {image.kind === "video" ? <Video className="size-3 text-primary" /> : <FileText className="size-3 text-primary" />}
