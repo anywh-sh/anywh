@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import { startRoomRelay } from "./fixtures/roomRelay.mjs";
 
 // A large paste becomes a `.txt` attachment, and its chip opens the text for
@@ -16,13 +16,21 @@ const PASTED = Array.from({ length: 14 }, (_, i) => `step ${String(i + 1)}: do t
 const EDITED = `${PASTED}\nstep 15: added in the editor`;
 const CHIP = '[aria-label="View and edit step-1-do-the-thing.txt"]';
 
-/** The texts of the files the relay saved, oldest first. */
+/** The files the relay saved, oldest first. */
+function uploads(dir) {
+  const folder = join(dir, "uploads");
+  return readdirSync(folder)
+    .map((name) => join(folder, name))
+    .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs);
+}
+
 function uploadedTexts(dir) {
-  const uploads = join(dir, "uploads");
-  return readdirSync(uploads)
-    .map((name) => join(uploads, name))
-    .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs)
-    .map((path) => readFileSync(path, "utf8"));
+  return uploads(dir).map((path) => readFileSync(path, "utf8"));
+}
+
+/** What the fake agent was sent so far. */
+function agentInput(file) {
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
 }
 
 describe("anywh pasted text attachment", () => {
@@ -98,5 +106,17 @@ describe("anywh pasted text attachment", () => {
     // Give a stray upload the time it would take to land.
     await browser.pause(1000);
     expect(uploadedTexts(stack.dir)).toHaveLength(2);
+  });
+
+  it("sends the message pointing at the edited file, not the pasted one", async () => {
+    const [pastedFile, editedFile] = uploads(stack.dir).map((path) => basename(path));
+    const send = await $('[aria-label="Send"]');
+    await send.waitForEnabled({ timeout: 15000 });
+    await send.click();
+    await browser.waitUntil(() => agentInput(stack.agentInput).includes(editedFile), {
+      timeout: 15000,
+      timeoutMsg: "the sent message never referenced the edited file",
+    });
+    expect(agentInput(stack.agentInput).includes(pastedFile)).toBe(false);
   });
 });
