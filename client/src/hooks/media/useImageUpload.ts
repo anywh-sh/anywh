@@ -53,7 +53,7 @@ export type AttachmentEntry =
        * into the message log. */
       pastedText?: string;
       /** Bumped on every edit, so the answer to an older re-upload is dropped. */
-      version?: number;
+      editVersion?: number;
     };
 
 export interface UseImageUploadResult {
@@ -90,7 +90,8 @@ let nextEditVersion = 0;
 export function useImageUpload(profile: Profile, onError: (message: string) => void): UseImageUploadResult {
   const dict = useDict();
   const [entries, setEntries] = useState<AttachmentEntry[]>([]);
-  // Read by the callbacks below so they keep a stable identity.
+  // What `pastedTextOf` and `replacePastedText` read, so they see the entry
+  // as of the last render rather than as of their own creation.
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
 
@@ -120,7 +121,7 @@ export function useImageUpload(profile: Profile, onError: (message: string) => v
           kind === "video"
             ? { kind, path: result.path, name, previewUrl, frames: result.frames ?? [], id }
             : { kind, path: result.path, name, previewUrl, id };
-        const editable = pastedText !== undefined ? { pastedText, version: 0 } : {};
+        const editable = pastedText !== undefined ? { pastedText, editVersion: 0 } : {};
         if (pastedText !== undefined) attachment.editable = true;
         setEntries((prev) =>
           prev.map((entry) => (entry.id === id ? { id, status: "ready", name: entry.name, attachment, ...editable } : entry)),
@@ -206,15 +207,15 @@ export function useImageUpload(profile: Profile, onError: (message: string) => v
       }
       // Unique across calls, not derived from the entry: two commits before a
       // re-render would otherwise compute the same version.
-      const version = ++nextEditVersion;
+      const editVersion = ++nextEditVersion;
       const settle = (patch: (current: Extract<AttachmentEntry, { status: "ready" }>) => AttachmentEntry) =>
         setEntries((prev) =>
-          prev.map((candidate) => (candidate.id === id && candidate.status === "ready" && candidate.version === version ? patch(candidate) : candidate)),
+          prev.map((candidate) => (candidate.id === id && candidate.status === "ready" && candidate.editVersion === editVersion ? patch(candidate) : candidate)),
         );
       setEntries((prev) =>
         prev.map((candidate) =>
           candidate.id === id && candidate.status === "ready"
-            ? { ...candidate, pastedText: text, version, attachment: { ...candidate.attachment, syncState: "syncing" } }
+            ? { ...candidate, pastedText: text, editVersion, attachment: { ...candidate.attachment, syncState: "syncing" } }
             : candidate,
         ),
       );
