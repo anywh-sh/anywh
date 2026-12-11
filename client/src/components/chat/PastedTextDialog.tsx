@@ -76,6 +76,9 @@ export function PastedTextDialog({ name, initialText, onClose }: PastedTextDialo
           field.setSelectionRange(0, 0);
           field.scrollTop = 0;
         }}
+        // The owner puts the focus back in the composer; Radix returning it
+        // to the chip would race that.
+        onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle className="font-mono text-sm font-normal tracking-normal">{name}</DialogTitle>
