@@ -125,4 +125,183 @@ describe("useImageUpload", () => {
     expect(result.current.pending).toEqual([]);
     expect(result.current.entries.map((entry) => entry.name)).toEqual(["b.png"]);
   });
+
+  describe("pasted text", () => {
+    // Every `/upload` body, in order — what the relay's file would hold.
+    function uploadedTexts(): string[] {
+      const calls = vi.mocked(fetch).mock.calls as [string, RequestInit][];
+      return calls.map(([, init]) => new TextDecoder().decode(init.body as ArrayBuffer));
+    }
+
+    async function attachPasted(result: { current: ReturnType<typeof useImageUpload> }, text = "first text") {
+      let done!: Promise<boolean>;
+      act(() => {
+        done = result.current.addPastedText("notes.txt", text);
+      });
+      await flush();
+      let attached = false;
+      await act(async () => {
+        answers[0]("/up/notes-1.txt");
+        attached = await done;
+      });
+      const id = result.current.pending[0].id!;
+      return { id, attached };
+    }
+
+    it("attaches a paste as an editable .txt that keeps its text", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      const { id, attached } = await attachPasted(result);
+      expect(attached).toBe(true);
+      expect(result.current.pending).toEqual([
+        expect.objectContaining({ kind: "file", name: "notes.txt", path: "/up/notes-1.txt", editable: true }),
+      ]);
+      expect(result.current.pastedTextOf(id)).toBe("first text");
+      expect(uploadedTexts()).toEqual(["first text"]);
+    });
+
+    it("resolves false and drops the entry when the paste's upload fails", async () => {
+      const onError = vi.fn();
+      const { result } = renderHook(() => useImageUpload(profile, onError));
+      let done!: Promise<boolean>;
+      act(() => {
+        done = result.current.addPastedText("notes.txt", "text");
+      });
+      await flush();
+      let attached = true;
+      await act(async () => {
+        failures[0]();
+        attached = await done;
+      });
+      expect(attached).toBe(false);
+      expect(result.current.entries).toEqual([]);
+      expect(onError).toHaveBeenCalledOnce();
+    });
+
+    it("re-uploads an edit and points the attachment at the new file", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      const { id } = await attachPasted(result);
+      let done!: Promise<void>;
+      act(() => {
+        done = result.current.replacePastedText(id, "edited text");
+      });
+      await flush();
+      // Send waits for it like for any upload.
+      expect(result.current.uploading).toBe(true);
+      expect(result.current.pending[0].syncState).toBe("syncing");
+      await act(async () => {
+        answers[1]("/up/notes-2.txt");
+        await done;
+      });
+      expect(result.current.uploading).toBe(false);
+      expect(result.current.pending[0]).toEqual(
+        expect.objectContaining({ id, path: "/up/notes-2.txt", name: "notes.txt", editable: true }),
+      );
+      expect(result.current.pending[0].syncState).toBeUndefined();
+      expect(result.current.pastedTextOf(id)).toBe("edited text");
+      expect(uploadedTexts()).toEqual(["first text", "edited text"]);
+    });
+
+    it("uploads nothing when the text did not change", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      const { id } = await attachPasted(result);
+      await act(() => result.current.replacePastedText(id, "first text"));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(result.current.pending[0].path).toBe("/up/notes-1.txt");
+    });
+
+    it("removes the attachment when the edit leaves it blank", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      const { id } = await attachPasted(result);
+      await act(() => result.current.replacePastedText(id, "  \n "));
+      expect(result.current.entries).toEqual([]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a failed edit, flags it, and retries it even with the same text", async () => {
+      const onError = vi.fn();
+      const { result } = renderHook(() => useImageUpload(profile, onError));
+      const { id } = await attachPasted(result);
+      let done!: Promise<void>;
+      act(() => {
+        done = result.current.replacePastedText(id, "edited text");
+      });
+      await flush();
+      await act(async () => {
+        failures[1]();
+        await done;
+      });
+      expect(onError).toHaveBeenCalledOnce();
+      expect(result.current.hasUnsyncedEdit).toBe(true);
+      expect(result.current.uploading).toBe(false);
+      expect(result.current.pending[0]).toEqual(expect.objectContaining({ path: "/up/notes-1.txt", syncState: "failed" }));
+      // The edit is not lost: opening it again shows what the user typed.
+      expect(result.current.pastedTextOf(id)).toBe("edited text");
+
+      act(() => {
+        done = result.current.replacePastedText(id, "edited text");
+      });
+      await flush();
+      await act(async () => {
+        answers[2]("/up/notes-3.txt");
+        await done;
+      });
+      expect(result.current.hasUnsyncedEdit).toBe(false);
+      expect(result.current.pending[0].path).toBe("/up/notes-3.txt");
+    });
+
+    it("drops the answer to an older edit once a newer one was committed", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      const { id } = await attachPasted(result);
+      let older!: Promise<void>;
+      let newer!: Promise<void>;
+      act(() => {
+        older = result.current.replacePastedText(id, "second");
+      });
+      await flush();
+      act(() => {
+        newer = result.current.replacePastedText(id, "third");
+      });
+      await flush();
+      await act(async () => {
+        answers[2]("/up/notes-third.txt");
+        await newer;
+        answers[1]("/up/notes-second.txt");
+        await older;
+      });
+      expect(result.current.pending[0].path).toBe("/up/notes-third.txt");
+      expect(result.current.pastedTextOf(id)).toBe("third");
+      expect(result.current.uploading).toBe(false);
+    });
+
+    it("does not bring back an attachment removed while its edit uploads", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      const { id } = await attachPasted(result);
+      let done!: Promise<void>;
+      act(() => {
+        done = result.current.replacePastedText(id, "edited");
+      });
+      await flush();
+      act(() => result.current.remove("/up/notes-1.txt"));
+      await act(async () => {
+        answers[1]("/up/notes-2.txt");
+        await done;
+      });
+      expect(result.current.entries).toEqual([]);
+    });
+
+    it("gives files picked from disk no text to edit", async () => {
+      const { result } = renderHook(() => useImageUpload(profile, vi.fn()));
+      let done!: Promise<File[]>;
+      act(() => {
+        done = result.current.addFiles([new File(["x"], "a.txt", { type: "text/plain" })]);
+      });
+      await flush();
+      await act(async () => {
+        answers[0]("/up/a.txt");
+        await done;
+      });
+      expect(result.current.pending[0].editable).toBeUndefined();
+      expect(result.current.pastedTextOf(result.current.pending[0].id!)).toBeUndefined();
+    });
+  });
 });

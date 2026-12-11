@@ -809,6 +809,16 @@ export interface Dictionary {
       /** Tooltip and label of the send button while an attachment uploads. */
       sendWaitingForUpload: string;
       removeAttachment: string;
+      /** `{name}` — the chip of a large paste, which opens it for editing. */
+      editPastedText: string;
+      /** Under the pasted-text editor: there is no save button. */
+      pastedTextHint: string;
+      /** Label of the pasted-text editor's field. */
+      pastedTextField: string;
+      /** On the chip of a pasted text whose edit didn't reach the relay. */
+      pastedTextUnsynced: string;
+      /** Send button while such an edit is pending: sending would ship the old text. */
+      sendBlockedUnsyncedEdit: string;
       /** iOS attach menu: the photo library and the Files app. */
       attachPhotos: string;
       attachFiles: string;

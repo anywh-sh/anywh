@@ -110,10 +110,22 @@ async function start(children, { digestWindowMs = 600000 }) {
     return child;
   };
 
+  // What the fake agent is sent, one JSON line each, whichever process spawns
+  // it and however (a turn's `-p <text>` argv, or a persistent agent's stdin
+  // prompt) — what a spec reads to see a message as the agent got it.
+  const agentInput = join(dir, "agent-input.jsonl");
+  const agentInputEnv = { FAKE_CLAUDE_ARGV_FILE: agentInput, FAKE_CLAUDE_PROMPTS_FILE: agentInput };
+
   const socketPath = join(dir, "run", "host.sock");
   run(
     [HOST, "--profile", "e2e", "--host-id", `e2e-${String(process.pid)}`, "--socket", socketPath, "--data-dir", join(dir, "data")],
-    { ANYWH_AGENT_HOST_DRAIN_GRACE_MS: "500", ANYWH_AGENT_HOST_HIBERNATE: "off", RELAY_HOME_OVERRIDE: home, AGENT_BIN: FAKE_AGENT },
+    {
+      ANYWH_AGENT_HOST_DRAIN_GRACE_MS: "500",
+      ANYWH_AGENT_HOST_HIBERNATE: "off",
+      RELAY_HOME_OVERRIDE: home,
+      AGENT_BIN: FAKE_AGENT,
+      ...agentInputEnv,
+    },
   );
   const port = await freePort();
   run([SERVER], {
@@ -124,9 +136,13 @@ async function start(children, { digestWindowMs = 600000 }) {
     RELAY_SESSIONS_FILE: join(dir, "sessions.json"),
     RELAY_BACKGROUND_JOBS_FILE: join(dir, "background-jobs.json"),
     AGENT_BIN: FAKE_AGENT,
+    ...agentInputEnv,
     SYSTEMCTL_BIN: FAKE_SYSTEMCTL,
     ANYWH_AGENT_HOST_SOCKET: socketPath,
     ANYWH_SESSIONS_ROOT: join(dir, "sessions-root"),
+    // Attachments land here instead of the machine-wide default a real relay
+    // also writes to, so a spec can read back exactly what it uploaded.
+    RELAY_UPLOAD_DIR: join(dir, "uploads"),
     // A room's digest and warm-up timers would only make a screenshot of
     // the canvas depend on the clock (a spec about the digest itself asks for a short one).
     RELAY_ROOM_DIGEST_WINDOW_MS: String(digestWindowMs),
@@ -151,6 +167,7 @@ async function start(children, { digestWindowMs = 600000 }) {
     port,
     base,
     dir,
+    agentInput,
     output,
     async stop() {
       await stopAll(children);

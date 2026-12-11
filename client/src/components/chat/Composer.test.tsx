@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Composer } from "./Composer";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -42,6 +43,11 @@ function Harness({
   contextUsage = null,
   onSend = vi.fn(),
   onAddFiles = vi.fn(),
+  onAddPastedText = vi.fn(() => Promise.resolve(true)),
+  pendingImages = [],
+  pastedTextOf = () => undefined,
+  onEditPastedText = vi.fn(),
+  pastedEditUnsynced = false,
   uploadingImage = false,
   sendBlockedReason,
   onBlockedSend,
@@ -51,6 +57,11 @@ function Harness({
   contextUsage?: ContextUsage | null;
   onSend?: (text: string, images: PendingAttachment[]) => void;
   onAddFiles?: (files: FileList | File[]) => void | Promise<File[]>;
+  onAddPastedText?: (name: string, text: string) => Promise<boolean>;
+  pendingImages?: PendingAttachment[];
+  pastedTextOf?: (id: string) => string | undefined;
+  onEditPastedText?: (id: string, text: string) => void;
+  pastedEditUnsynced?: boolean;
   uploadingImage?: boolean;
   sendBlockedReason?: string;
   onBlockedSend?: () => void;
@@ -67,11 +78,15 @@ function Harness({
         onSend={onSend}
         turnInFlight={false}
         onStop={vi.fn()}
-        pendingImages={[]}
+        pendingImages={pendingImages}
         uploadingImage={uploadingImage}
         sendBlockedReason={sendBlockedReason}
         onBlockedSend={onBlockedSend}
         onAddFiles={onAddFiles}
+        onAddPastedText={onAddPastedText}
+        pastedTextOf={pastedTextOf}
+        onEditPastedText={onEditPastedText}
+        pastedEditUnsynced={pastedEditUnsynced}
         onRemoveImage={vi.fn()}
         agentId={agentId}
         onChangeAgent={vi.fn()}
@@ -177,10 +192,10 @@ describe("Composer", () => {
   it("turns a large paste into a named .txt attachment instead of inline text", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    const onAddFiles = vi.fn();
+    const onAddPastedText = vi.fn(() => Promise.resolve(true));
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={onAddFiles} />
+        <Harness onSend={onSend} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -190,10 +205,7 @@ describe("Composer", () => {
     clipboard.setData("text/plain", big);
     await user.paste(clipboard);
 
-    expect(onAddFiles).toHaveBeenCalledOnce();
-    const [files] = onAddFiles.mock.calls[0] as [File[]];
-    expect(files.map((file) => file.name)).toEqual(["step-1.txt"]);
-    expect(await files[0].text()).toBe(big);
+    expect(onAddPastedText).toHaveBeenCalledExactlyOnceWith("step-1.txt", big);
     // Nothing landed in the field: sending now is an empty message.
     await user.keyboard("{Enter}");
     expect(onSend).not.toHaveBeenCalled();
@@ -204,7 +216,7 @@ describe("Composer", () => {
     const onSend = vi.fn();
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={vi.fn()} />
+        <Harness onSend={onSend} />
       </LocaleProvider>,
     );
 
@@ -224,10 +236,10 @@ describe("Composer", () => {
 
   it("sends a large whitespace-free blob to an attachment too", async () => {
     const user = userEvent.setup();
-    const onAddFiles = vi.fn();
+    const onAddPastedText = vi.fn(() => Promise.resolve(true));
     render(
       <LocaleProvider>
-        <Harness onSend={vi.fn()} onAddFiles={onAddFiles} />
+        <Harness onSend={vi.fn()} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -236,16 +248,16 @@ describe("Composer", () => {
     clipboard.setData("text/plain", "A".repeat(LARGE_PASTE_MIN_CHARS));
     await user.paste(clipboard);
 
-    expect(onAddFiles).toHaveBeenCalledOnce();
+    expect(onAddPastedText).toHaveBeenCalledOnce();
   });
 
   it("puts the text back inline when the attachment could not be added", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    const onAddFiles = vi.fn((files: FileList | File[]) => Promise.resolve(Array.from(files)));
+    const onAddPastedText = vi.fn(() => Promise.resolve(false));
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={onAddFiles} />
+        <Harness onSend={onSend} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -259,13 +271,100 @@ describe("Composer", () => {
     expect(onSend).toHaveBeenCalledWith(big.trim(), []);
   });
 
+  describe("pasted text attachments", () => {
+    const pasted: PendingAttachment = { id: "attachment-1", kind: "file", path: "/up/notes.txt", name: "notes.txt", editable: true };
+    const editLabel = en.chat.composer.editPastedText.replace("{name}", "notes.txt");
+
+    it("opens the pasted text in an editor and hands the edit back on close", async () => {
+      const user = userEvent.setup();
+      const onEditPastedText = vi.fn();
+      render(
+        <LocaleProvider>
+          <Harness pendingImages={[pasted]} pastedTextOf={() => "line one\nline two"} onEditPastedText={onEditPastedText} />
+        </LocaleProvider>,
+      );
+
+      await user.click(screen.getByRole("button", { name: editLabel }));
+      const dialog = await screen.findByRole("dialog", { name: "notes.txt" });
+      const field = within(dialog).getByLabelText<HTMLTextAreaElement>(en.chat.composer.pastedTextField);
+      expect(field.value).toBe("line one\nline two");
+      // Opens at the top, caret at the start.
+      expect(field).toHaveFocus();
+      expect(field.selectionStart).toBe(0);
+
+      await user.type(field, "edited: ", { skipClick: true });
+      expect(onEditPastedText).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+
+      expect(onEditPastedText).toHaveBeenCalledExactlyOnceWith("attachment-1", "edited: line one\nline two");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("hands the text back unchanged when nothing was typed", async () => {
+      const user = userEvent.setup();
+      const onEditPastedText = vi.fn();
+      render(
+        <LocaleProvider>
+          <Harness pendingImages={[pasted]} pastedTextOf={() => "same"} onEditPastedText={onEditPastedText} />
+        </LocaleProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: editLabel }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: en.common.close }));
+      expect(onEditPastedText).toHaveBeenCalledExactlyOnceWith("attachment-1", "same");
+    });
+
+    it("re-renders nothing while typing in the editor", async () => {
+      const user = userEvent.setup();
+      const onRender = vi.fn();
+      render(
+        <LocaleProvider>
+          <Profiler id="composer" onRender={onRender}>
+            <Harness pendingImages={[pasted]} pastedTextOf={() => "text"} />
+          </Profiler>
+        </LocaleProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: editLabel }));
+      const field = within(await screen.findByRole("dialog")).getByLabelText(en.chat.composer.pastedTextField);
+      // Let whatever the opening schedules settle before counting.
+      await user.click(field);
+      const rendersBefore = onRender.mock.calls.length;
+      await user.type(field, "fifty characters of typing{Enter}that must stay in the DOM{Enter}");
+      expect(onRender.mock.calls.length).toBe(rendersBefore);
+    });
+
+    it("leaves a file picked from disk as a plain chip", () => {
+      render(
+        <LocaleProvider>
+          <Harness pendingImages={[{ id: "attachment-2", kind: "file", path: "/up/a.txt", name: "a.txt" }]} />
+        </LocaleProvider>,
+      );
+      expect(screen.getByText("a.txt")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: en.chat.composer.editPastedText.replace("{name}", "a.txt") })).not.toBeInTheDocument();
+    });
+
+    it("holds the send while an edit failed to reach the relay", async () => {
+      const user = userEvent.setup();
+      const onSend = vi.fn();
+      render(
+        <LocaleProvider>
+          <Harness onSend={onSend} pendingImages={[{ ...pasted, syncState: "failed" }]} pastedEditUnsynced />
+        </LocaleProvider>,
+      );
+      expect(screen.getByRole("button", { name: en.chat.composer.sendBlockedUnsyncedEdit })).toBeDisabled();
+      await user.click(screen.getByLabelText(en.chat.composer.placeholder));
+      await user.keyboard("hello{Enter}");
+      expect(onSend).not.toHaveBeenCalled();
+    });
+  });
+
   it("keeps a paste just under the bounds inline", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    const onAddFiles = vi.fn();
+    const onAddPastedText = vi.fn(() => Promise.resolve(true));
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={onAddFiles} />
+        <Harness onSend={onSend} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -276,7 +375,7 @@ describe("Composer", () => {
     await user.paste(clipboard);
     await user.keyboard("{Enter}");
 
-    expect(onAddFiles).not.toHaveBeenCalled();
+    expect(onAddPastedText).not.toHaveBeenCalled();
     expect(onSend).toHaveBeenCalledWith(small.trim(), []);
   });
 
