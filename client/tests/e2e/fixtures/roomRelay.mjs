@@ -127,6 +127,9 @@ async function start(children, { digestWindowMs = 600000 }) {
     SYSTEMCTL_BIN: FAKE_SYSTEMCTL,
     ANYWH_AGENT_HOST_SOCKET: socketPath,
     ANYWH_SESSIONS_ROOT: join(dir, "sessions-root"),
+    // Attachments land here instead of the machine-wide default a real relay
+    // also writes to, so a spec can read back exactly what it uploaded.
+    RELAY_UPLOAD_DIR: join(dir, "uploads"),
     // A room's digest and warm-up timers would only make a screenshot of
     // the canvas depend on the clock (a spec about the digest itself asks for a short one).
     RELAY_ROOM_DIGEST_WINDOW_MS: String(digestWindowMs),
