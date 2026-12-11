@@ -42,6 +42,7 @@ function Harness({
   contextUsage = null,
   onSend = vi.fn(),
   onAddFiles = vi.fn(),
+  onAddPastedText = vi.fn(() => Promise.resolve(true)),
   uploadingImage = false,
   sendBlockedReason,
   onBlockedSend,
@@ -51,6 +52,7 @@ function Harness({
   contextUsage?: ContextUsage | null;
   onSend?: (text: string, images: PendingAttachment[]) => void;
   onAddFiles?: (files: FileList | File[]) => void | Promise<File[]>;
+  onAddPastedText?: (name: string, text: string) => Promise<boolean>;
   uploadingImage?: boolean;
   sendBlockedReason?: string;
   onBlockedSend?: () => void;
@@ -72,6 +74,7 @@ function Harness({
         sendBlockedReason={sendBlockedReason}
         onBlockedSend={onBlockedSend}
         onAddFiles={onAddFiles}
+        onAddPastedText={onAddPastedText}
         onRemoveImage={vi.fn()}
         agentId={agentId}
         onChangeAgent={vi.fn()}
@@ -177,10 +180,10 @@ describe("Composer", () => {
   it("turns a large paste into a named .txt attachment instead of inline text", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    const onAddFiles = vi.fn();
+    const onAddPastedText = vi.fn(() => Promise.resolve(true));
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={onAddFiles} />
+        <Harness onSend={onSend} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -190,10 +193,7 @@ describe("Composer", () => {
     clipboard.setData("text/plain", big);
     await user.paste(clipboard);
 
-    expect(onAddFiles).toHaveBeenCalledOnce();
-    const [files] = onAddFiles.mock.calls[0] as [File[]];
-    expect(files.map((file) => file.name)).toEqual(["step-1.txt"]);
-    expect(await files[0].text()).toBe(big);
+    expect(onAddPastedText).toHaveBeenCalledExactlyOnceWith("step-1.txt", big);
     // Nothing landed in the field: sending now is an empty message.
     await user.keyboard("{Enter}");
     expect(onSend).not.toHaveBeenCalled();
@@ -204,7 +204,7 @@ describe("Composer", () => {
     const onSend = vi.fn();
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={vi.fn()} />
+        <Harness onSend={onSend} />
       </LocaleProvider>,
     );
 
@@ -224,10 +224,10 @@ describe("Composer", () => {
 
   it("sends a large whitespace-free blob to an attachment too", async () => {
     const user = userEvent.setup();
-    const onAddFiles = vi.fn();
+    const onAddPastedText = vi.fn(() => Promise.resolve(true));
     render(
       <LocaleProvider>
-        <Harness onSend={vi.fn()} onAddFiles={onAddFiles} />
+        <Harness onSend={vi.fn()} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -236,16 +236,16 @@ describe("Composer", () => {
     clipboard.setData("text/plain", "A".repeat(LARGE_PASTE_MIN_CHARS));
     await user.paste(clipboard);
 
-    expect(onAddFiles).toHaveBeenCalledOnce();
+    expect(onAddPastedText).toHaveBeenCalledOnce();
   });
 
   it("puts the text back inline when the attachment could not be added", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    const onAddFiles = vi.fn((files: FileList | File[]) => Promise.resolve(Array.from(files)));
+    const onAddPastedText = vi.fn(() => Promise.resolve(false));
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={onAddFiles} />
+        <Harness onSend={onSend} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -262,10 +262,10 @@ describe("Composer", () => {
   it("keeps a paste just under the bounds inline", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();
-    const onAddFiles = vi.fn();
+    const onAddPastedText = vi.fn(() => Promise.resolve(true));
     render(
       <LocaleProvider>
-        <Harness onSend={onSend} onAddFiles={onAddFiles} />
+        <Harness onSend={onSend} onAddPastedText={onAddPastedText} />
       </LocaleProvider>,
     );
 
@@ -276,7 +276,7 @@ describe("Composer", () => {
     await user.paste(clipboard);
     await user.keyboard("{Enter}");
 
-    expect(onAddFiles).not.toHaveBeenCalled();
+    expect(onAddPastedText).not.toHaveBeenCalled();
     expect(onSend).toHaveBeenCalledWith(small.trim(), []);
   });
 

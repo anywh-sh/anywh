@@ -65,9 +65,11 @@ export interface ComposerProps {
   onStop: () => void;
   pendingImages: PendingAttachment[];
   uploadingImage: boolean;
-  /** May resolve with the files that did not end up attached (`useImageUpload`);
-   * the composer puts a large paste back as text when its file is among them. */
   onAddFiles: (files: FileList | File[]) => void | Promise<File[]>;
+  /** A large paste, attached as a `.txt` file the user can open and edit
+   * (`useImageUpload`'s `addPastedText`). Resolving `false` (the upload
+   * failed) puts the paste back as text. */
+  onAddPastedText: (name: string, text: string) => Promise<boolean>;
   onRemoveImage: (path: string) => void;
   /** `null` only in the brief window before the first `agent_state` arrives
    * — see `useRelayClient`. Drives `AgentModelEffortButton`'s selection. */
@@ -506,6 +508,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     pendingImages,
     uploadingImage,
     onAddFiles,
+    onAddPastedText,
     onRemoveImage,
     agentId,
     onChangeAgent,
@@ -706,11 +709,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           // back, so a failed attachment never costs the user their paste.
           view.dispatch(view.state.tr.deleteSelection());
           const taken = pendingImagesRef.current.map((image) => image.name ?? "");
-          const file = new File([plain], pastedTextName(plain, taken), { type: "text/plain" });
-          void Promise.resolve(onAddFiles([file])).then((notAttached) => {
+          void onAddPastedText(pastedTextName(plain, taken), plain).then((attached) => {
             // The composer may be gone by the time the upload answers.
-            if (view.isDestroyed) return;
-            if (Array.isArray(notAttached) && notAttached.length > 0) insertInline();
+            if (!attached && !view.isDestroyed) insertInline();
           });
           return true;
         }

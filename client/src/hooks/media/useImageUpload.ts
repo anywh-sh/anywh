@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { uploadAttachment } from "@/lib/relay/imageUpload";
 import { captureVideoFrame } from "@/lib/videoPreview";
 import { useDict } from "@/i18n";
@@ -29,6 +29,12 @@ export interface PendingAttachment {
    * re-upload, unlike `path`. Absent on attachments rebuilt from a sent
    * message (`parseWireMessage`). */
   id?: string;
+  /** Born from a large paste: the composer can open it to view and edit the
+   * text (`pastedTextOf` / `replacePastedText`). */
+  editable?: boolean;
+  /** An edit on its way to the relay (`syncing`), or one that failed to get
+   * there (`failed`) — the relay's file still holds the previous text. */
+  syncState?: "syncing" | "failed";
 }
 
 /** One file the composer took in, from the moment it was picked until it is
@@ -36,7 +42,19 @@ export interface PendingAttachment {
  * so an in-flight file can be told apart from its neighbours. */
 export type AttachmentEntry =
   | { id: string; status: "uploading"; name: string }
-  | { id: string; status: "ready"; name: string; attachment: PendingAttachment };
+  | {
+      id: string;
+      status: "ready";
+      name: string;
+      attachment: PendingAttachment;
+      /** Only for a large paste: the text it was attached with, or the edit
+       * that replaced it (already on the relay unless `attachment.syncState`
+       * says otherwise). Kept here rather than on `attachment`, which rides
+       * into the message log. */
+      pastedText?: string;
+      /** Bumped on every edit, so the answer to an older re-upload is dropped. */
+      version?: number;
+    };
 
 export interface UseImageUploadResult {
   /** Every file taken in, in the order it was picked, uploading or not. */
@@ -49,6 +67,17 @@ export interface UseImageUploadResult {
    * or failed to upload (both already reported through `onError`). */
   addFiles: (files: FileList | File[]) => Promise<File[]>;
   remove: (path: string) => void;
+  /** Attaches a large paste as a `.txt` file, keeping its text for editing.
+   * Resolves whether it ended up attached (a failure is already reported). */
+  addPastedText: (name: string, text: string) => Promise<boolean>;
+  /** The text of an editable attachment, by entry id. */
+  pastedTextOf: (id: string) => string | undefined;
+  /** Commits an edit of a pasted attachment: nothing when the text is
+   * unchanged, removes it when blank, otherwise re-uploads it and points
+   * the attachment at the new file. */
+  replacePastedText: (id: string, text: string) => Promise<void>;
+  /** Some edit failed to reach the relay — a send now would carry the old text. */
+  hasUnsyncedEdit: boolean;
   /** Empties the ready ones without revoking the object URLs — used when
    * sending, since the message in the log becomes the owner of those
    * previews. */
@@ -56,16 +85,20 @@ export interface UseImageUploadResult {
 }
 
 let nextEntryId = 0;
+let nextEditVersion = 0;
 
 export function useImageUpload(profile: Profile, onError: (message: string) => void): UseImageUploadResult {
   const dict = useDict();
   const [entries, setEntries] = useState<AttachmentEntry[]>([]);
+  // Read by the callbacks below so they keep a stable identity.
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
 
   /** Uploads one file whose entry already exists as `uploading`; on success
    * the entry turns `ready`, on failure it is dropped and the error reported.
    * Resolves whether it ended up attached. */
   const uploadOne = useCallback(
-    async (file: File, kind: AttachmentKind, id: string): Promise<boolean> => {
+    async (file: File, kind: AttachmentKind, id: string, pastedText?: string): Promise<boolean> => {
       let previewUrl: string | undefined;
       try {
         if (kind === "video") {
@@ -87,8 +120,10 @@ export function useImageUpload(profile: Profile, onError: (message: string) => v
           kind === "video"
             ? { kind, path: result.path, name, previewUrl, frames: result.frames ?? [], id }
             : { kind, path: result.path, name, previewUrl, id };
+        const editable = pastedText !== undefined ? { pastedText, version: 0 } : {};
+        if (pastedText !== undefined) attachment.editable = true;
         setEntries((prev) =>
-          prev.map((entry) => (entry.id === id ? { id, status: "ready", name: entry.name, attachment } : entry)),
+          prev.map((entry) => (entry.id === id ? { id, status: "ready", name: entry.name, attachment, ...editable } : entry)),
         );
         return true;
       } catch (error) {
@@ -144,13 +179,77 @@ export function useImageUpload(profile: Profile, onError: (message: string) => v
     });
   }, []);
 
+  const addPastedText = useCallback(
+    async (name: string, text: string) => {
+      const id = `attachment-${String(++nextEntryId)}`;
+      setEntries((prev) => [...prev, { id, status: "uploading", name }]);
+      return uploadOne(new File([text], name, { type: "text/plain" }), "file", id, text);
+    },
+    [uploadOne],
+  );
+
+  const pastedTextOf = useCallback((id: string) => {
+    const entry = entriesRef.current.find((candidate) => candidate.id === id);
+    return entry?.status === "ready" ? entry.pastedText : undefined;
+  }, []);
+
+  const replacePastedText = useCallback(
+    async (id: string, text: string) => {
+      const entry = entriesRef.current.find((candidate) => candidate.id === id);
+      if (entry?.status !== "ready" || entry.pastedText === undefined) return;
+      // A failed edit is retried even when the text is the same: the relay
+      // still holds the one before it.
+      if (text === entry.pastedText && entry.attachment.syncState !== "failed") return;
+      if (text.trim() === "") {
+        setEntries((prev) => prev.filter((candidate) => candidate.id !== id));
+        return;
+      }
+      // Unique across calls, not derived from the entry: two commits before a
+      // re-render would otherwise compute the same version.
+      const version = ++nextEditVersion;
+      const settle = (patch: (current: Extract<AttachmentEntry, { status: "ready" }>) => AttachmentEntry) =>
+        setEntries((prev) =>
+          prev.map((candidate) => (candidate.id === id && candidate.status === "ready" && candidate.version === version ? patch(candidate) : candidate)),
+        );
+      setEntries((prev) =>
+        prev.map((candidate) =>
+          candidate.id === id && candidate.status === "ready"
+            ? { ...candidate, pastedText: text, version, attachment: { ...candidate.attachment, syncState: "syncing" } }
+            : candidate,
+        ),
+      );
+      try {
+        const result = await uploadAttachment(profile, new File([text], entry.name, { type: "text/plain" }));
+        settle((current) => ({ ...current, attachment: { ...current.attachment, path: result.path, syncState: undefined } }));
+      } catch (error) {
+        settle((current) => ({ ...current, attachment: { ...current.attachment, syncState: "failed" } }));
+        onError(dict.chat.composer.uploadFailedFile.replace("{reason}", error instanceof Error ? error.message : String(error)));
+      }
+    },
+    [profile, onError, dict],
+  );
+
   const clearWithoutRevoke = useCallback(() => setEntries((prev) => prev.filter((entry) => entry.status !== "ready")), []);
 
   const pending = useMemo(
     () => entries.flatMap((entry) => (entry.status === "ready" ? [entry.attachment] : [])),
     [entries],
   );
-  const uploading = entries.some((entry) => entry.status === "uploading");
+  const uploading = entries.some(
+    (entry) => entry.status === "uploading" || entry.attachment.syncState === "syncing",
+  );
+  const hasUnsyncedEdit = entries.some((entry) => entry.status === "ready" && entry.attachment.syncState === "failed");
 
-  return { entries, pending, uploading, addFiles, remove, clearWithoutRevoke };
+  return {
+    entries,
+    pending,
+    uploading,
+    addFiles,
+    remove,
+    addPastedText,
+    pastedTextOf,
+    replacePastedText,
+    hasUnsyncedEdit,
+    clearWithoutRevoke,
+  };
 }

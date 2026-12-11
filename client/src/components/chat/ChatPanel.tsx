@@ -1310,6 +1310,7 @@ export function ChatPanel({
                 pendingImages={images.pending}
                 uploadingImage={images.uploading}
                 onAddFiles={(files) => images.addFiles(files)}
+                onAddPastedText={images.addPastedText}
                 onRemoveImage={images.remove}
                 agentId={agentId}
                 onChangeAgent={setAgent}
