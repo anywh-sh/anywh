@@ -329,7 +329,7 @@ describe("Composer", () => {
       // Let whatever the opening schedules settle before counting.
       await user.click(field);
       const rendersBefore = onRender.mock.calls.length;
-      await user.type(field, "fifty characters of typing that must stay in the DOM");
+      await user.type(field, "fifty characters of typing{Enter}that must stay in the DOM{Enter}");
       expect(onRender.mock.calls.length).toBe(rendersBefore);
     });
 

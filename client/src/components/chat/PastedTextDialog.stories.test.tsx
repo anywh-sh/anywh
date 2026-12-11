@@ -46,6 +46,26 @@ describe("pasted text dialog stories", () => {
     expect(input.value.startsWith("Before anything: # Deploy checklist")).toBe(true);
   });
 
+  it("Short numbers its lines, and the numbers follow lines added and removed", async () => {
+    const user = userEvent.setup();
+    render(<Short />);
+    const dialog = await screen.findByRole("dialog");
+    const numbers = within(dialog).getByTestId("pasted-text-line-numbers");
+    const lines = () => (numbers.textContent ?? "").split("\n");
+    const last = () => lines()[lines().length - 1];
+    expect(lines()).toEqual(Array.from({ length: 14 }, (_, i) => String(i + 1)));
+
+    await user.type(field(dialog), "{Enter}{Enter}", { skipClick: true });
+    expect(last()).toBe("16");
+    await user.keyboard("{Backspace}");
+    expect(last()).toBe("15");
+  });
+
+  it("Long keeps its lines unwrapped, so each number sits next to one line", async () => {
+    render(<Long />);
+    expect(field(await screen.findByRole("dialog"))).toHaveAttribute("wrap", "off");
+  });
+
   it("Huge holds about a megabyte of text", async () => {
     render(<Huge />);
     const input = field(await screen.findByRole("dialog"));
